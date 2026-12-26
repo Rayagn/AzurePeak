@@ -542,6 +542,90 @@ func _process(_delta: float) -> bool:
 		pick_ok and sha_ok and script_ok and modal_opened and modal_closed,
 		"pick=%s sha=%s script=%s ui=%s/%s" % [pick_ok, sha_ok, script_ok, modal_opened, modal_closed])
 
+	# 31. 音频防混叠：开场和弦单通道独奏 + 延迟淡入 BGM + 黑屏聚光灯静默衔接（绝不叠音！）
+	g.audio.muted = false
+	g.audio.stop_bgm(0.0)
+	g.audio.stop_stinger(0.0)
+	g.ui.enter_title_main_menu(false)
+	var title_stinger_only: bool = g.audio.is_stinger_playing() and (not g.audio.is_bgm_playing())
+	g.start_chapter(0, true)
+	var intro_bgm_silent: bool = (not g.audio.is_bgm_playing()) and g.cutscene_active
+	g._end_camera_cutscene()
+	var post_intro_scheduled: bool = (g.audio._bgm_tween != null and g.audio._bgm_tween.is_valid()) and absf(g.audio._bgm_target_db - AudioManager.BGM_NORMAL_DB) < 0.01
+	g.audio.fade_bgm_to(AudioManager.BGM_NORMAL_DB, 0.0, 0.0)
+	var bgm_resumed: bool = g.audio.is_bgm_playing()
+	g.audio.set_muted(true)
+	_assert("Audio choreography: solo intro stinger, delayed title BGM fade-in & clean spotlight handoff",
+		title_stinger_only and intro_bgm_silent and post_intro_scheduled and bgm_resumed,
+		"titleSolo=%s introQuiet=%s postFade=%s resumed=%s" % [title_stinger_only, intro_bgm_silent, post_intro_scheduled, bgm_resumed])
+
+	# 32. 纯键盘/手柄沉浸式菜单导航 + 3D 选关镜头联动 + 原版风格选项设置（零鼠标全程贯通！）
+	g.back_to_title()
+	g.ui._title_idx = 0
+	g.ui.menu_navigate("down") # 选中「选择房间」
+	g.ui.menu_navigate("confirm") # 打开选关界面
+	var room_open_ok: bool = g.ui.room_overlay.visible and g.ui._room_idx == 0
+	var cam_y0: float = g.mountain_3d._target_pos.y
+	g.ui.menu_navigate("down")
+	g.ui.menu_navigate("down")
+	g.ui.menu_navigate("right") # 跳到 5 号房间
+	var room_nav_ok: bool = g.ui._room_idx == 5 and g.mountain_3d._target_pos.y > cam_y0 + 2.0
+	g.ui.room_overlay.visible = false
+	g.ui.open_options("title")
+	g.ui._options_idx = 4 # 屏幕震动强度
+	g.ui.menu_navigate("right") # 1.0 -> 0.5
+	g.ui.menu_navigate("right") # 0.5 -> 0.0
+	g.shake_mag = 0.0; g.shake_timer = 0.0
+	g.shake(6.0, 0.25)
+	var shake_off_ok: bool = g.screen_shake_scale <= 0.01 and g.shake_timer <= 0.0
+	g.ui.menu_navigate("right") # 0.0 -> 1.0
+	g.ui.close_options(true)
+	_assert("Pure keyboard/gamepad Celeste menus, 3D room-select orbit & Options Screen Shake",
+		room_open_ok and room_nav_ok and shake_off_ok and absf(g.screen_shake_scale - 1.0) < 0.05,
+		"open=%s nav=%s shakeOff=%s" % [room_open_ok, room_nav_ok, shake_off_ok])
+
+	# 33. Windows 无边框全屏 + 切微信/失焦零 GPU 占用系统保护（严禁独占全屏、失焦冻结双视口并自动暂停！）
+	g.start_chapter(1, false)
+	g.on_window_focus_changed(false)
+	var bg_safe: bool = (
+		g.bg_throttled
+		and OS.low_processor_usage_mode
+		and Engine.max_fps == 12
+		and g._sv_2d.render_target_update_mode == SubViewport.UPDATE_DISABLED
+		and g._sv_3d.render_target_update_mode == SubViewport.UPDATE_DISABLED
+		and g.mode == "paused"
+	)
+	g.on_window_focus_changed(true)
+	var fg_restored: bool = (
+		(not g.bg_throttled)
+		and (not OS.low_processor_usage_mode)
+		and Engine.max_fps == 120
+		and g._sv_2d.render_target_update_mode == SubViewport.UPDATE_ALWAYS
+	)
+	var borderless_cfg: bool = int(ProjectSettings.get_setting("display/window/size/mode", 0)) == DisplayServer.WINDOW_MODE_FULLSCREEN and int(ProjectSettings.get_setting("display/window/vsync/vsync_mode", 0)) == 1
+	_assert("Windows DWM safety: Borderless Fullscreen + VSync + zero-GPU Alt-Tab focus throttle & auto-pause",
+		bg_safe and fg_restored and borderless_cfg,
+		"bg=%s fg=%s borderless=%s" % [bg_safe, fg_restored, borderless_cfg])
+
+	# 34. 开机 Logo 动画 -> 雪山风雪环境音 -> 官方标题曲 -> 关卡主旋律无缝双轨切换
+	g.audio.muted = false
+	g.audio.stop_bgm(0.0)
+	g.audio.stop_ambience(0.0)
+	g.audio.stop_stinger(0.0)
+	g.mode = "title"
+	g.ui._play_boot_intro_reveal()
+	var logo_ok: bool = g.ui.title_stage == "logo" and g.ui._boot_logo_box.visible and g.audio.is_stinger_playing()
+	g.ui._reveal_title_prompt(false)
+	var prompt_ok: bool = g.ui.title_stage == "prompt" and (not g.ui._boot_logo_box.visible) and g.audio.get_active_bgm_key() == "title"
+	g.audio.fade_ambience_to(AudioManager.AMB_TITLE_DB, 0.0, 0.0)
+	var wind_ok: bool = g.audio.is_ambience_playing()
+	g.start_chapter(1, false)
+	var switch_snow_ok: bool = g.audio.get_active_bgm_key() == "snow"
+	g.audio.set_muted(true)
+	_assert("Cinematic boot logo (ui_gameboot) -> howling wind ambience -> official title/snow BGM crossfade",
+		logo_ok and prompt_ok and wind_ok and switch_snow_ok and g.audio._streams.size() >= 52,
+		"logo=%s prompt=%s wind=%s snow=%s sfx=%d" % [logo_ok, prompt_ok, wind_ok, switch_snow_ok, g.audio._streams.size()])
+
 	# 清理测试产生的存档，保持干净状态
 	if FileAccess.file_exists("user://azure_peak_save.json"):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://azure_peak_save.json"))

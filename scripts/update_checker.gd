@@ -228,7 +228,7 @@ func start_download_update(release_info: Dictionary) -> void:
 	var dl_url := String(release_info.get("download_url", ""))
 	var dl_name := String(release_info.get("download_name", ""))
 	if dl_url == "" or dl_name == "":
-		download_failed.emit("该 Release 未附带可自动下载的 Windows 更新包，请点击浏览器下载。")
+		download_failed.emit("该 Release 未附带可自动下载的 Windows 更新包，请选择「浏览器打开」手动下载。")
 		return
 	_active_release = release_info.duplicate(true)
 	_expected_sha256 = ""

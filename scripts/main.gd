@@ -28,9 +28,14 @@ var mountain_3d: Node3D
 var updater: Node
 
 var _svc: SubViewportContainer
+var _sv_2d: SubViewport
 var _svc_3d: SubViewportContainer
 var _sv_3d: SubViewport
 var _launching_from_3d: bool = false
+var window_focused: bool = true
+var bg_throttled: bool = false
+var fullscreen_enabled: bool = true
+var screen_shake_scale: float = 1.0
 var _ripple_rect: ColorRect
 var _ripple_mat: ShaderMaterial
 var _atmos_rect: ColorRect
@@ -148,9 +153,14 @@ func _ready() -> void:
 
 	_load_save()
 	grab_toggle_mode = bool(save_data.get("grab_toggle", false))
+	fullscreen_enabled = bool(save_data.get("fullscreen", true))
+	screen_shake_scale = float(save_data.get("screen_shake", 1.0))
+	show_tech_toast = bool(save_data.get("show_tech_toast", true))
+	phys["rumble_enabled"] = bool(save_data.get("rumble_enabled", true))
 
 	audio = AudioMgr.new()
 	add_child(audio)
+	audio.bgm_enabled = bool(save_data.get("bgm_enabled", true))
 
 	art = PixelArtLib.new()
 	player = PlayerCls.new(24, 136)
@@ -161,7 +171,14 @@ func _ready() -> void:
 	add_child(ui)
 	ui.setup(self, art)
 	hd_overlay.font_renogare = ui.font_main
-	_refresh_grab_btn()
+
+	if DisplayServer.get_name() != "headless":
+		# 1. 强制使用 DWM 友好的无边框全屏（严禁独占全屏，彻底杜绝切微信/桌面卡死 DWM！）
+		# 2. 开启 VSync + 120 FPS 上限防止抢占 GPU 队列；自动隐藏鼠标光标实现纯键盘/手柄沉浸感
+		Engine.max_fps = 120
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+		set_fullscreen(fullscreen_enabled, false)
+		sync_mouse_visibility()
 
 	updater = UpdateCheckerCls.new()
 	add_child(updater)
@@ -173,6 +190,65 @@ func _ready() -> void:
 
 	load_room(0, false)
 	_update_title_stats()
+	if ui:
+		ui.refresh_options_labels()
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			on_window_focus_changed(false)
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN:
+			on_window_focus_changed(true)
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			quit_game()
+
+func on_window_focus_changed(focused: bool) -> void:
+	window_focused = focused
+	if not focused:
+		if bg_throttled:
+			return
+		bg_throttled = true
+		# 切出窗口（如切微信/浏览器/最小化）：立刻释放全部 GPU/CPU 占用，确保系统零卡顿！
+		OS.low_processor_usage_mode = true
+		Engine.max_fps = 12
+		if _sv_2d:
+			_sv_2d.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if _sv_3d:
+			_sv_3d.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		for jid in Input.get_connected_joypads():
+			Input.stop_joy_vibration(jid)
+		_pending_presses.clear()
+		_prev_actions.clear()
+		grab_toggled_on = false
+		jump_buffer_timer = 0.0
+		dash_buffer_timer = 0.0
+		if DisplayServer.get_name() != "headless":
+			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		if mode == "playing" and not cutscene_active:
+			pause_game()
+		if audio:
+			audio.set_window_focused(false)
+	else:
+		if not bg_throttled:
+			sync_mouse_visibility()
+			return
+		bg_throttled = false
+		OS.low_processor_usage_mode = false
+		Engine.max_fps = 120
+		_accum = 0.0
+		if _sv_2d:
+			_sv_2d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		if _sv_3d:
+			_sv_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS if mode == "title" else SubViewport.UPDATE_DISABLED
+		if audio:
+			audio.set_window_focused(true)
+		sync_mouse_visibility()
+
+func sync_mouse_visibility() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var need_cursor: bool = (not window_focused) or (ui != null and ui.lab_panel != null and ui.lab_panel.visible)
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if need_cursor else Input.MOUSE_MODE_HIDDEN)
 
 func _build_render_pipeline() -> void:
 	# 1. 320x180 原生像素 SubViewport -> 精确 4x 硬边缘放大到 1280x720 (2K 精确 8x!)
@@ -184,15 +260,15 @@ func _build_render_pipeline() -> void:
 	_svc.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_svc)
 
-	var sv := SubViewport.new()
-	sv.size = Vector2i(C.VIEW_W, C.VIEW_H)
-	sv.transparent_bg = false
-	sv.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
-	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_svc.add_child(sv)
+	_sv_2d = SubViewport.new()
+	_sv_2d.size = Vector2i(C.VIEW_W, C.VIEW_H)
+	_sv_2d.transparent_bg = false
+	_sv_2d.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	_sv_2d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_svc.add_child(_sv_2d)
 
 	world_view = WorldViewCls.new()
-	sv.add_child(world_view)
+	_sv_2d.add_child(world_view)
 	world_view.setup(self, art)
 
 	# 2. GPU 冲刺屏幕空间水波纹扭曲 Shader（读屏幕纹理折射变形！）
@@ -260,19 +336,19 @@ func _build_render_pipeline() -> void:
 	add_child(_wipe_rect)
 
 func _input(event: InputEvent) -> void:
-	if mode == "title" and not _launching_from_3d and ui and ui.title_stage == "prompt":
-		if (event is InputEventKey and event.pressed and not event.echo) or (event is InputEventJoypadButton and event.pressed) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
-			if event is InputEventKey and (event.keycode == KEY_F11 or (event.alt_pressed and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER))):
-				toggle_fullscreen()
-				return
-			ui.enter_title_main_menu(false)
+	# 全局热键：F11 / Alt+Enter 无边框全屏切换（任何界面随时可用）
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F11 or (event.alt_pressed and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER)):
+			toggle_fullscreen()
+			get_viewport().set_input_as_handled()
 			return
-	if mode == "title" and not _launching_from_3d and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		if ui and ui.controls_overlay.visible:
-			ui.close_controls()
+	# 标题 / 暂停 / 通关 / 任何弹窗处于打开状态时，由纯键盘+手柄沉浸式菜单控制器独占处理导航
+	if ui and ui.is_menu_active():
+		if ui.handle_menu_input(event):
+			get_viewport().set_input_as_handled()
 			return
-		elif ui and ui.room_overlay.visible:
-			ui.close_room_select()
+		# 菜单打开时屏蔽多余游戏按键泄漏
+		if event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion:
 			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = event.keycode
@@ -287,12 +363,8 @@ func _input(event: InputEvent) -> void:
 		elif kc == KEY_E or kc == KEY_F: _pending_presses["interact"] = true
 		elif kc == KEY_ESCAPE or kc == KEY_P: _pending_presses["pause"] = true
 		elif kc == KEY_ENTER or kc == KEY_KP_ENTER:
-			if event.alt_pressed:
-				toggle_fullscreen()
-			else:
-				_pending_presses["confirm"] = true; _pending_presses["interact"] = true
+			_pending_presses["confirm"] = true; _pending_presses["interact"] = true
 		elif kc == KEY_F1: _pending_presses["lab"] = true
-		elif kc == KEY_F11: toggle_fullscreen()
 		elif kc == KEY_M: _pending_presses["mute"] = true
 	elif event is InputEventJoypadButton and event.pressed:
 		match event.button_index:
@@ -400,6 +472,14 @@ func consume_dash_buffer() -> void:
 	dash_buffer_timer = 0.0
 
 func _process(delta: float) -> void:
+	if DisplayServer.get_name() != "headless":
+		var is_min := (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED)
+		if is_min and not bg_throttled:
+			on_window_focus_changed(false)
+		elif not is_min and window_focused and bg_throttled:
+			on_window_focus_changed(true)
+	if bg_throttled:
+		return
 	var raw_dt := minf(delta, 0.05)
 	var ts := float(phys["time_scale"])
 	# 60Hz 帧步调防微卡顿平滑：当接近 16.67ms (15.0~18.4ms) 且 1x 速度时精准对齐单步，消除 0-2-0-2 抽帧抖动！
@@ -537,8 +617,6 @@ func step_fixed(dt: float) -> void:
 		ripple_timer = maxf(0.0, ripple_timer - dt)
 
 	if mode != "playing":
-		if mode == "paused" and jp["pause"]:
-			resume_game()
 		_update_particles(dt)
 		return
 
@@ -774,7 +852,9 @@ func _check_story_cutscenes() -> void:
 		], [
 			{"t": 0.00, "sfx": "spotlight_intro_in"},
 			{"t": 0.94, "sfx": "spotlight_intro_finish"}
-		], Callable(), false)
+		], func():
+			audio.play_bgm_track("snow", AudioManager.BGM_NORMAL_DB, 1.5, 0.10)
+		, false)
 		return
 
 	# 2. 第 2 关尖刺钟楼抵达半山腰存档露台：原版 Level.ZoomTo 特写主角 -> ZoomAcross 仰拍高耸天窗 -> ZoomBack！
@@ -824,6 +904,10 @@ func load_room(idx: int, play_respawn_fx: bool) -> void:
 
 	world_view.bake_room_tiles(world, String(room["theme"]), room_index)
 	world_view.update_room_weather(String(room["theme"]), float(room["wind_x"]))
+	if mode == "playing" and audio:
+		var wx_abs := absf(float(room["wind_x"]))
+		var amb_db: float = AudioManager.AMB_WINDY_DB if (wx_abs >= 25.0 or bool(room.get("wind_gust", false))) else (AudioManager.AMB_MENU_DB if wx_abs > 5.0 else AudioManager.AMB_CALM_DB)
+		audio.fade_ambience_to(amb_db, 0.9, 0.0)
 	if _atmos_mat:
 		_atmos_mat.set_shader_parameter("wind_speed", float(room["wind_x"]) * 0.004)
 		if room["theme"] == "summit":
@@ -966,7 +1050,8 @@ func trigger_victory(instant: bool = false) -> void:
 		if e is GE.Strawberry and e.state == "following":
 			e.state = "collected"
 			collect_berry(e.id, e.x, e.y)
-	audio.play_sfx("victory")
+	audio.fade_bgm_to(AudioManager.BGM_DUCK_DB, 0.5)
+	audio.play_stinger("victory")
 	emit_crystal_burst(player.x + 4.0, float(player.y))
 	var best = save_data.get("best_time", null)
 	if best == null or run_time < float(best):
@@ -1000,8 +1085,11 @@ func freeze(dur: float) -> void:
 	freeze_timer = maxf(freeze_timer, dur)
 
 func shake(mag: float, dur: float) -> void:
-	if mag >= shake_mag or shake_timer <= 0.0:
-		shake_mag = mag
+	if screen_shake_scale <= 0.01:
+		return
+	var scaled_mag := mag * screen_shake_scale
+	if scaled_mag >= shake_mag or shake_timer <= 0.0:
+		shake_mag = scaled_mag
 		shake_timer = maxf(shake_timer, dur)
 
 func rumble(weak: float, strong: float, dur: float) -> void:
@@ -1310,8 +1398,15 @@ func launch_from_title(idx: int, reset_stats: bool) -> void:
 	if _launching_from_3d:
 		return
 	_launching_from_3d = true
-	audio.play_sfx("ui_start", 0.01)
-	audio.ensure_bgm()
+	# 干脆确认音 + 柔和收尾标题曲与和弦，同时呼啸风雪略增强呼应 3D 穿云俯冲！
+	audio.play_sfx("ui_select", 0.0, -1.0)
+	audio.stop_stinger(0.32)
+	audio.fade_ambience_to(AudioManager.AMB_DIVE_DB, 0.45, 0.0)
+	if idx == 0 and reset_stats:
+		# 即将进入黑屏聚光灯开场动画：先平滑静音标题曲，等聚光灯彻底展开后再淡入第一章雪山主旋律
+		audio.stop_bgm(0.45)
+	else:
+		audio.play_bgm_track("snow", AudioManager.BGM_NORMAL_DB, 1.1, 0.0)
 	if ui:
 		ui.play_dive_out()
 	if mountain_3d:
@@ -1356,9 +1451,15 @@ func start_chapter(idx: int, reset_stats: bool) -> void:
 			_pending_intro_cutscene = false
 	mode = "playing"
 	close_dialog()
-	audio.play_sfx("ui_start", 0.01)
-	audio.ensure_bgm()
 	var fresh_intro := (reset_stats and idx == 0)
+	if fresh_intro:
+		# 黑屏聚光灯开场期间保留柔和雪风、静音 BGM，运镜结束自动平滑淡入第一章雪山主旋律
+		audio.stop_stinger(0.15)
+		audio.stop_bgm(0.20)
+		audio.fade_ambience_to(AudioManager.AMB_MENU_DB, 0.5, 0.0)
+	else:
+		audio.stop_stinger(0.20)
+		audio.play_bgm_track("snow", AudioManager.BGM_NORMAL_DB, 0.9, 0.0)
 	load_room(idx, not fresh_intro)
 	if fresh_intro:
 		# 直接稳站雪地并立刻进入黑屏聚光灯开场（绝不先闪一下亮屏再变黑！）
@@ -1370,11 +1471,14 @@ func start_chapter(idx: int, reset_stats: bool) -> void:
 func pause_game() -> void:
 	mode = "paused"
 	audio.play_sfx("ui_pause", 0.01)
+	if audio.is_bgm_playing():
+		audio.fade_bgm_to(AudioManager.BGM_PAUSE_DB, 0.28)
 	ui.show_pause()
 
 func resume_game() -> void:
 	mode = "playing"
 	audio.play_sfx("ui_unpause", 0.01)
+	audio.fade_bgm_to(AudioManager.BGM_NORMAL_DB, 0.35)
 	ui.hide_pause()
 
 func toggle_pause() -> void:
@@ -1384,45 +1488,114 @@ func toggle_pause() -> void:
 func back_to_title() -> void:
 	mode = "title"
 	_launching_from_3d = false
+	if cutscene_active:
+		cutscene_active = false
+		cutscene_id = ""
+		cutscene_on_finish = Callable()
+		spotlight_active = false
+		camera_zoom = 1.0
 	close_dialog()
 	ui.pause_overlay.visible = false
 	ui.room_overlay.visible = false
+	ui.options_overlay.visible = false
 	ui.controls_overlay.visible = false
 	ui.victory_overlay.visible = false
 	ui.hud_root.visible = false
 	ui.lab_panel.visible = false
+	sync_mouse_visibility()
 	set_title_3d_active(true)
 	if mountain_3d:
 		mountain_3d.set_view("main_menu")
+	audio.stop_stinger(0.25)
+	audio.fade_ambience_to(AudioManager.AMB_MENU_DB, 0.9, 0.0)
+	audio.play_bgm_track("title", AudioManager.BGM_TITLE_DB, 1.2, 0.0)
 	ui.enter_title_main_menu(true)
 	load_room(0, false)
 	_update_title_stats()
 
 func quit_game() -> void:
+	for jid in Input.get_connected_joypads():
+		Input.stop_joy_vibration(jid)
+	if DisplayServer.get_name() != "headless":
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	OS.low_processor_usage_mode = false
+	if audio:
+		audio.stop_stinger(0.0)
+		audio.stop_bgm(0.0)
+		audio.stop_ambience(0.0)
 	_persist_save()
 	get_tree().quit()
 
 func toggle_mute() -> void:
 	audio.set_muted(not audio.muted)
-	ui.btn_audio.text = "静音" if audio.muted else "声音"
+	if ui:
+		ui.refresh_options_labels()
+
+func set_fullscreen(enabled: bool, persist: bool = true) -> void:
+	fullscreen_enabled = enabled
+	if DisplayServer.get_name() != "headless":
+		# 永远只使用无边框全屏 (WINDOW_MODE_FULLSCREEN) 或标准窗口，严禁独占全屏，切微信 0ms 无黑屏！
+		var target_mode := DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED
+		if DisplayServer.window_get_mode() != target_mode:
+			DisplayServer.window_set_mode(target_mode)
+			if not enabled:
+				DisplayServer.window_set_size(Vector2i(C.CANVAS_W, C.CANVAS_H))
+	if persist:
+		save_data["fullscreen"] = fullscreen_enabled
+		_persist_save()
+	if ui:
+		ui.refresh_options_labels()
 
 func toggle_fullscreen() -> void:
-	var wm := DisplayServer.window_get_mode()
-	if wm == DisplayServer.WINDOW_MODE_FULLSCREEN or wm == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-	else:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	set_fullscreen(not fullscreen_enabled, true)
+
+func set_bgm_option(enabled: bool) -> void:
+	audio.set_bgm_enabled(enabled)
+	save_data["bgm_enabled"] = enabled
+	_persist_save()
+	if ui:
+		ui.refresh_options_labels()
+
+func cycle_screen_shake(dir: int = 1) -> void:
+	var levels: Array[float] = [1.0, 0.5, 0.0]
+	var cur_i := 0
+	for i in range(levels.size()):
+		if absf(screen_shake_scale - levels[i]) < 0.05:
+			cur_i = i
+			break
+	cur_i = (cur_i + dir + levels.size()) % levels.size()
+	screen_shake_scale = levels[cur_i]
+	save_data["screen_shake"] = screen_shake_scale
+	_persist_save()
+	if ui:
+		ui.refresh_options_labels()
+
+func set_rumble_option(enabled: bool) -> void:
+	phys["rumble_enabled"] = enabled
+	if not enabled:
+		for jid in Input.get_connected_joypads():
+			Input.stop_joy_vibration(jid)
+	save_data["rumble_enabled"] = enabled
+	_persist_save()
+	if ui:
+		ui.refresh_options_labels()
+
+func set_tech_toast_option(enabled: bool) -> void:
+	show_tech_toast = enabled
+	if not enabled and ui:
+		ui.hide_tech()
+	save_data["show_tech_toast"] = enabled
+	_persist_save()
+	if ui:
+		ui.refresh_options_labels()
 
 func toggle_grab_mode() -> void:
 	grab_toggle_mode = not grab_toggle_mode
 	grab_toggled_on = false
 	save_data["grab_toggle"] = grab_toggle_mode
 	_persist_save()
-	_refresh_grab_btn()
-
-func _refresh_grab_btn() -> void:
-	if ui and ui.btn_grab_mode:
-		ui.btn_grab_mode.text = "攀爬模式：按键切换" if grab_toggle_mode else "攀爬模式：按住抓取"
+	if ui:
+		ui.refresh_options_labels()
 
 func reset_physics_defaults() -> void:
 	phys = C.DEFAULT_PHYS.duplicate(true)
@@ -1466,7 +1639,7 @@ func _on_update_check_finished(info: Dictionary) -> void:
 		return
 	var st := String(info.get("status", "error"))
 	if st == "update_available":
-		ui.set_update_status("available", "发现新版本 %s · 点击查看更新" % String(info.get("latest_version", "")), info)
+		ui.set_update_status("available", "发现新版本 %s · 按确认查看更新" % String(info.get("latest_version", "")), info)
 		ui.open_update_modal(info)
 	else:
 		ui.set_update_status(st, String(info.get("message", "")), info)
@@ -1490,7 +1663,7 @@ func _on_update_download_ready(file_path: String, is_installer: bool) -> void:
 		tw.tween_callback(func(): get_tree().quit())
 	else:
 		if ui:
-			ui.set_update_modal_status("无法启动更新程序，请尝试点击「浏览器打开下载页」。", true)
+			ui.set_update_modal_status("无法启动更新程序，请选择「浏览器打开」手动下载。", true)
 
 func _on_update_download_failed(reason: String) -> void:
 	if ui:
@@ -1507,14 +1680,19 @@ func _load_save() -> void:
 		save_data = _migrate_save_data(parsed)
 
 func _migrate_save_data(raw: Dictionary) -> Dictionary:
-	# 面向后续版本迭代的向前兼容存档迁移：保留所有已收集草莓、最佳速通与死亡统计
+	# 面向后续版本迭代的向前兼容存档迁移：保留所有已收集草莓、最佳速通、死亡统计与玩家显示/手感设置
 	var migrated := {
 		"save_version": C.SAVE_FORMAT_VERSION,
 		"berries": raw.get("berries", []),
 		"best_time": raw.get("best_time", null),
 		"total_deaths": int(raw.get("total_deaths", 0)),
 		"last_room": int(raw.get("last_room", 0)),
-		"grab_toggle": bool(raw.get("grab_toggle", false))
+		"grab_toggle": bool(raw.get("grab_toggle", false)),
+		"fullscreen": bool(raw.get("fullscreen", true)),
+		"bgm_enabled": bool(raw.get("bgm_enabled", true)),
+		"screen_shake": float(raw.get("screen_shake", 1.0)),
+		"rumble_enabled": bool(raw.get("rumble_enabled", true)),
+		"show_tech_toast": bool(raw.get("show_tech_toast", true))
 	}
 	return migrated
 

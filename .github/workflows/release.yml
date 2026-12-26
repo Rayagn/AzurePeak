@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   verify:
-    name: Headless Physics & Regression Tests (30 tests)
+    name: Headless Physics & Regression Tests (34 tests)
     runs-on: ubuntu-latest
     env:
       GODOT_VERSION: 4.8-stable

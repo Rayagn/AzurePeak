@@ -2,7 +2,9 @@
 class_name UIManager
 extends CanvasLayer
 
-# 1280x720 高清原生 Godot 4 UI：官方 Renogare 字体 + 官方 HUD 图标 + 官方动态立绘对话框 + 官方明信片 + F1 手感实验室
+# 1280x720 高清原生 Godot 4 沉浸式 UI：
+# 纯键盘 / 手柄操控（默认隐藏鼠标光标，1:1 参考原版《蔚蓝》菜单与选项设置）
+# + 官方 Renogare 字体 + 3D 雪山选关实时联动 + 动态立绘对话框 + 通关明信片 + F1 开发者手感实验室
 const C = preload("res://scripts/constants.gd")
 
 var game = null
@@ -14,7 +16,6 @@ var lbl_berries: Label
 var lbl_deaths: Label
 var lbl_timer: Label
 var lbl_room_name: Label
-var btn_audio: Button
 
 var tech_banner: PanelContainer
 var tech_label: Label
@@ -30,17 +31,55 @@ var dialog_text: Label
 var dialog_hint: Label
 
 var title_overlay: ColorRect
-var title_stage: String = "prompt" # "prompt" | "main_menu"
+var title_stage: String = "logo" # "logo" | "prompt" | "main_menu"
 var _boot_veil: ColorRect
+var _boot_logo_box: CenterContainer
+var _boot_logo_card: VBoxContainer
+var _boot_seq_tween: Tween = null
 var _title_prompt_box: VBoxContainer
 var _title_press_lbl: Label
 var _title_menu_panel: PanelContainer
 var _title_menu_btns: Array[Button] = []
+var _title_menu_raw_labels: Array[String] = []
+var _title_idx: int = 0
 var _title_pulse_t: float = 0.0
 var lbl_title_stats: Label
-var _btn_update: Button
 var _lbl_update_status: Label
 var _latest_release_info: Dictionary = {}
+
+var room_overlay: ColorRect
+var _room_card: PanelContainer
+var room_grid: GridContainer
+var _room_btns: Array[Button] = []
+var _room_raw_labels: Array[String] = []
+var _room_back_btn: Button
+var _room_idx: int = 0
+
+var options_overlay: ColorRect
+var _options_card: PanelContainer
+var _options_btns: Array[Button] = []
+var _options_idx: int = 0
+var _options_return_to: String = "title" # "title" | "pause"
+
+var controls_overlay: ColorRect
+var _controls_card: PanelContainer
+var _controls_ok_btn: Button
+
+var pause_overlay: ColorRect
+var _pause_card: PanelContainer
+var _pause_btns: Array[Button] = []
+var _pause_raw_labels: Array[String] = []
+var _pause_idx: int = 0
+
+var victory_overlay: ColorRect
+var _victory_card: PanelContainer
+var _victory_btns: Array[Button] = []
+var _victory_raw_labels: Array[String] = []
+var _victory_idx: int = 0
+var lbl_v_berries: Label
+var lbl_v_time: Label
+var lbl_v_deaths: Label
+
 var update_overlay: ColorRect
 var _update_card: PanelContainer
 var _upd_title_lbl: Label
@@ -51,19 +90,9 @@ var _upd_status_lbl: Label
 var _upd_btn_install: Button
 var _upd_btn_browser: Button
 var _upd_btn_close: Button
-var room_overlay: ColorRect
-var _room_card: PanelContainer
-var room_grid: GridContainer
-var controls_overlay: ColorRect
-var _controls_card: PanelContainer
-var pause_overlay: ColorRect
-var _pause_card: PanelContainer
-var btn_grab_mode: Button
-var victory_overlay: ColorRect
-var _victory_card: PanelContainer
-var lbl_v_berries: Label
-var lbl_v_time: Label
-var lbl_v_deaths: Label
+var _upd_btns: Array[Button] = []
+var _upd_raw_labels: Array[String] = []
+var _upd_idx: int = 0
 
 var lab_panel: PanelContainer
 var lbl_telemetry: Label
@@ -84,6 +113,10 @@ var lbl_time: Label
 
 var _portraits: Dictionary = {}
 
+# 手柄摇杆菜单导航防抖/连发计时器
+var _joy_nav_dir: String = ""
+var _joy_nav_timer: float = 0.0
+
 func setup(p_game, p_art) -> void:
 	game = p_game
 	art = p_art
@@ -96,6 +129,7 @@ func setup(p_game, p_art) -> void:
 	_build_dialog_box()
 	_build_title_screen()
 	_build_room_select()
+	_build_options_modal()
 	_build_controls_modal()
 	_build_pause_menu()
 	_build_victory_postcard()
@@ -127,8 +161,8 @@ func _preload_portraits() -> void:
 		"signpost": {"idle": ["signpost00.png"], "talk": ["signpost00.png"]},
 		"madeline_default": {"idle": ["madeline/DefaultIdle00.png", "madeline/DefaultIdle01.png"], "talk": ["madeline/DefaultTalk00.png", "madeline/DefaultTalk01.png"]},
 		"madeline_happy": {"idle": ["madeline/HappyIdle00.png"], "talk": ["madeline/HappyTalk00.png", "madeline/HappyTalk01.png"]},
-		"madeline_angry": {"idle": ["madeline/AngryIdle00.png", "madeline/AngryIdle01.png"], "talk": ["madeline/AngryTalk00.png", "madeline/AngryTalk01.png"]},
-		"madeline_upset": {"idle": ["madeline/UpsetIdle00.png", "madeline/UpsetIdle01.png"], "talk": ["madeline/UpsetTalk00.png", "madeline/UpsetTalk01.png"]}
+		"madeline_angry": {"idle": ["madeline/AngryIdle00.png"], "talk": ["madeline/AngryTalk00.png", "madeline/AngryTalk01.png"]},
+		"madeline_upset": {"idle": ["madeline/UpsetIdle00.png"], "talk": ["madeline/UpsetTalk00.png", "madeline/UpsetTalk01.png"]}
 	}
 	for k in defs.keys():
 		var idle_t: Array = []
@@ -161,44 +195,83 @@ func _style_label(lbl: Label, sz: int = 15, col: Color = Color("#edf5ff")) -> vo
 	lbl.add_theme_constant_override("shadow_offset_x", 0)
 	lbl.add_theme_constant_override("shadow_offset_y", 2)
 
-func _make_button(text: String, primary: bool = false, danger: bool = false, sz: int = 15) -> Button:
+func _make_menu_item(text: String, primary: bool = false, danger: bool = false, sz: int = 15, allow_mouse: bool = false) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.mouse_filter = Control.MOUSE_FILTER_STOP if allow_mouse else Control.MOUSE_FILTER_IGNORE
+	b.set_meta("primary", primary)
+	b.set_meta("danger", danger)
 	b.add_theme_font_override("font", font_main)
 	b.add_theme_font_size_override("font_size", sz)
-	b.add_theme_color_override("font_color", Color("#ffb0b8") if danger else Color("#edf5ff"))
-	b.add_theme_color_override("font_hover_color", Color.WHITE)
-	var bg := Color("#d93259") if primary else Color(0.095, 0.145, 0.26, 0.94)
-	var bgh := Color("#f5476e") if primary else Color(0.16, 0.25, 0.43, 0.98)
-	var bd := Color("#ff8aa4") if primary else (Color(1.0, 0.42, 0.42, 0.65) if danger else Color(0.53, 0.83, 1.0, 0.36))
-	b.add_theme_stylebox_override("normal", _make_box(bg, bd, 1, 5, 14, 8))
-	b.add_theme_stylebox_override("hover", _make_box(bgh, Color("#48e5ff") if not primary else Color("#ffc2d1"), 1, 5, 14, 8))
-	b.add_theme_stylebox_override("pressed", _make_box(bg.darkened(0.15), bd, 1, 5, 14, 8))
+	_apply_menu_item_visual(b, false, text, false)
 	return b
+
+func _apply_menu_item_visual(b: Button, selected: bool, base_text: String, animate_slide: bool = true, slide_px: float = 10.0) -> void:
+	var primary: bool = bool(b.get_meta("primary", false))
+	var danger: bool = bool(b.get_meta("danger", false))
+	b.text = ("▸  " + base_text) if selected else ("    " + base_text)
+
+	if selected:
+		var bg := Color("#e63960") if primary else (Color(0.36, 0.12, 0.19, 0.96) if danger else Color(0.14, 0.27, 0.48, 0.98))
+		var bd := Color("#ffd1df") if primary else (Color("#ff7b93") if danger else Color("#5ce8ff"))
+		var box := _make_box(bg, bd, 2, 6, 14, 8)
+		b.add_theme_stylebox_override("normal", box)
+		b.add_theme_stylebox_override("hover", box)
+		b.add_theme_stylebox_override("pressed", box)
+		b.add_theme_color_override("font_color", Color.WHITE)
+		b.add_theme_color_override("font_hover_color", Color.WHITE)
+		b.add_theme_color_override("font_disabled_color", Color(0.65, 0.72, 0.82, 0.65))
+	else:
+		var bg := Color(0.36, 0.10, 0.18, 0.78) if primary else Color(0.068, 0.105, 0.195, 0.82)
+		var bd := Color(1.0, 0.45, 0.58, 0.42) if primary else (Color(1.0, 0.42, 0.42, 0.35) if danger else Color(0.48, 0.78, 1.0, 0.22))
+		var box := _make_box(bg, bd, 1, 6, 14, 8)
+		b.add_theme_stylebox_override("normal", box)
+		b.add_theme_stylebox_override("hover", box)
+		b.add_theme_stylebox_override("pressed", box)
+		b.add_theme_color_override("font_color", Color("#f2a4ae") if danger else Color("#c6daf2"))
+		b.add_theme_color_override("font_hover_color", Color("#f2a4ae") if danger else Color("#c6daf2"))
+		b.add_theme_color_override("font_disabled_color", Color(0.50, 0.58, 0.68, 0.55))
+
+	if animate_slide and slide_px > 0.0:
+		var target_x: float = slide_px if selected else 0.0
+		var tw := create_tween()
+		tw.tween_property(b, "position:x", target_x, 0.13).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+
+func _make_footer_hint(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(l, 11, Color("#88b4dc"))
+	return l
 
 func _make_hud_pill(icon_key: String, init_text: String) -> Dictionary:
 	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_theme_stylebox_override("panel", _make_box(Color(0.043, 0.063, 0.118, 0.82), Color(0.53, 0.83, 1.0, 0.26), 1, 4, 10, 4))
 	var h := HBoxContainer.new()
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", 6)
 	p.add_child(h)
 	var tex: Texture2D = art.get_c64(icon_key)
 	if tex:
 		var tr := TextureRect.new()
 		tr.texture = tex
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.custom_minimum_size = Vector2(20, 20)
 		h.add_child(tr)
 	var lbl := Label.new()
 	lbl.text = init_text
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_style_label(lbl, 15, Color("#edf5ff"))
 	h.add_child(lbl)
 	return {"panel": p, "label": lbl}
 
 func _build_hud() -> void:
+	# 1:1 沉浸式纯净游戏 HUD：去除所有鼠标工具栏按钮，专注草莓/死亡/计时与房间名！
 	hud_root = Control.new()
 	hud_root.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hud_root.custom_minimum_size = Vector2(1280, 48)
@@ -208,6 +281,7 @@ func _build_hud() -> void:
 
 	var left := HBoxContainer.new()
 	left.position = Vector2(14, 10)
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left.add_theme_constant_override("separation", 8)
 	hud_root.add_child(left)
 
@@ -224,43 +298,17 @@ func _build_hud() -> void:
 	left.add_child(t_pill["panel"])
 
 	var center_p := PanelContainer.new()
+	center_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center_p.add_theme_stylebox_override("panel", _make_box(Color(0.043, 0.063, 0.118, 0.78), Color(0.53, 0.83, 1.0, 0.22), 1, 4, 14, 4))
 	center_p.position = Vector2(540, 10)
 	center_p.custom_minimum_size = Vector2(200, 0)
 	hud_root.add_child(center_p)
 	lbl_room_name = Label.new()
+	lbl_room_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl_room_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_room_name.text = "01 · 寒风废墟"
 	_style_label(lbl_room_name, 14, Color("#edf5ff"))
 	center_p.add_child(lbl_room_name)
-
-	var right := HBoxContainer.new()
-	right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	right.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	right.offset_top = 10
-	right.offset_right = -14
-	right.add_theme_constant_override("separation", 6)
-	hud_root.add_child(right)
-
-	var btn_fs := _make_button("全屏", false, false, 13)
-	btn_fs.tooltip_text = "切换全屏 (F11)"
-	btn_fs.pressed.connect(func(): game.toggle_fullscreen())
-	right.add_child(btn_fs)
-
-	btn_audio = _make_button("声音", false, false, 13)
-	btn_audio.tooltip_text = "静音开关 (M)"
-	btn_audio.pressed.connect(func(): game.toggle_mute())
-	right.add_child(btn_audio)
-
-	var btn_lab := _make_button("F1", false, false, 13)
-	btn_lab.tooltip_text = "手感实验室 & 判定箱 (F1)"
-	btn_lab.pressed.connect(func(): toggle_lab())
-	right.add_child(btn_lab)
-
-	var btn_pause := _make_button("菜单", false, false, 13)
-	btn_pause.tooltip_text = "暂停菜单 (Esc)"
-	btn_pause.pressed.connect(func(): game.toggle_pause())
-	right.add_child(btn_pause)
 
 func _build_cinema_bars() -> void:
 	cinema_top = ColorRect.new()
@@ -280,8 +328,8 @@ func _build_cinema_bars() -> void:
 	add_child(cinema_bot)
 
 	cinema_skip_lbl = Label.new()
-	cinema_skip_lbl.text = "Enter / Esc 跳过运镜"
-	cinema_skip_lbl.position = Vector2(C.CANVAS_W - 196, 12)
+	cinema_skip_lbl.text = "C / 回车 / Esc 跳过运镜"
+	cinema_skip_lbl.position = Vector2(C.CANVAS_W - 216, 12)
 	_style_label(cinema_skip_lbl, 13, Color(0.75, 0.86, 0.98, 0.82))
 	cinema_bot.add_child(cinema_skip_lbl)
 
@@ -318,29 +366,29 @@ func _build_dialog_box() -> void:
 	dialog_panel.position = Vector2(260, 588)
 	dialog_panel.custom_minimum_size = Vector2(760, 108)
 	dialog_panel.visible = false
-	dialog_panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	dialog_panel.gui_input.connect(func(ev):
-		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-			game.advance_dialog()
-	)
+	dialog_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dialog_panel)
 
 	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_theme_constant_override("separation", 16)
 	dialog_panel.add_child(hb)
 
 	var p_frame := PanelContainer.new()
+	p_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p_frame.add_theme_stylebox_override("panel", _make_box(Color("#1a2342"), Color("#88d4ff"), 2, 42, 4, 4))
 	p_frame.custom_minimum_size = Vector2(84, 84)
 	hb.add_child(p_frame)
 
 	dialog_portrait = TextureRect.new()
+	dialog_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dialog_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	dialog_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	dialog_portrait.custom_minimum_size = Vector2(76, 76)
 	p_frame.add_child(dialog_portrait)
 
 	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 4)
 	hb.add_child(vb)
@@ -364,32 +412,462 @@ func _make_modal_overlay(alpha: float = 0.62) -> ColorRect:
 	var bg := ColorRect.new()
 	bg.color = Color(0.022, 0.035, 0.075, alpha)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 	return bg
 
 func _process(delta: float) -> void:
-	_title_pulse_t += minf(delta, 0.05)
+	var dt := minf(delta, 0.05)
+	_title_pulse_t += dt
 	if title_overlay and title_overlay.visible and title_stage == "prompt" and _title_press_lbl:
 		_title_press_lbl.modulate.a = 0.55 + 0.45 * sin(_title_pulse_t * 3.2)
 
-func _add_hover_anim(btn: Button, shift_px: float = 8.0) -> void:
-	btn.mouse_entered.connect(func():
-		if game and game.audio:
-			game.audio.play_sfx("ui_select", 0.02, -6.0)
-		var tw := create_tween()
-		tw.tween_property(btn, "position:x", shift_px, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
-	btn.mouse_exited.connect(func():
-		var tw := create_tween()
-		tw.tween_property(btn, "position:x", 0.0, 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
+	# 手柄左摇杆菜单连续导航（零延迟手感 + 顺滑连发）
+	if game and not game.bg_throttled and is_menu_active():
+		_poll_joy_menu_stick(dt)
+	else:
+		_joy_nav_dir = ""
+		_joy_nav_timer = 0.0
 
+func _poll_joy_menu_stick(dt: float) -> void:
+	if Input.get_connected_joypads().is_empty():
+		_joy_nav_dir = ""
+		return
+	var ax := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
+	var ay := Input.get_joy_axis(0, JOY_AXIS_LEFT_Y)
+	var dir := ""
+	if absf(ay) >= absf(ax):
+		if ay < -0.58: dir = "up"
+		elif ay > 0.58: dir = "down"
+	else:
+		if ax < -0.58: dir = "left"
+		elif ax > 0.58: dir = "right"
+	if dir == "":
+		_joy_nav_dir = ""
+		_joy_nav_timer = 0.0
+		return
+	if dir != _joy_nav_dir:
+		_joy_nav_dir = dir
+		_joy_nav_timer = 0.32
+		menu_navigate(dir)
+	else:
+		_joy_nav_timer -= dt
+		if _joy_nav_timer <= 0.0:
+			_joy_nav_timer = 0.13
+			menu_navigate(dir)
+
+# ===========================================================================
+# 统一纯键盘 / 手柄菜单导航引擎（覆盖所有 7 层界面，彻底告别鼠标！）
+# ===========================================================================
+func is_menu_active() -> bool:
+	if game == null:
+		return false
+	if update_overlay and update_overlay.visible: return true
+	if controls_overlay and controls_overlay.visible: return true
+	if options_overlay and options_overlay.visible: return true
+	if room_overlay and room_overlay.visible: return true
+	if victory_overlay and victory_overlay.visible: return true
+	if pause_overlay and pause_overlay.visible: return true
+	if game.mode == "title": return true
+	if game.mode == "paused" or game.mode == "victory": return true
+	return false
+
+func _play_nav_tick(is_up: bool = false) -> void:
+	if game and game.audio:
+		game.audio.play_sfx("ui_roll_up" if is_up else "ui_roll_down", 0.015, 0.0)
+
+func _play_toggle_tick(enabled: bool) -> void:
+	if game and game.audio:
+		game.audio.play_sfx("ui_toggle_on" if enabled else "ui_toggle_off", 0.01, 0.0)
+
+func _play_confirm_tick() -> void:
+	if game and game.audio:
+		game.audio.play_sfx("ui_select", 0.0, -1.0)
+
+func _play_back_tick() -> void:
+	if game and game.audio:
+		game.audio.play_sfx("ui_unpause", 0.01, -4.0)
+
+func handle_menu_input(event: InputEvent) -> bool:
+	if game == null or game._launching_from_3d:
+		return false
+	# 0. 开机 Logo 动画阶段：按任意键或手柄键可提前丝滑跳过到 3D 雪山标题画面
+	if game.mode == "title" and title_stage == "logo" and not update_overlay.visible:
+		if event is InputEventKey and event.pressed and not event.echo:
+			var kc: int = event.keycode
+			if kc in [KEY_ALT, KEY_CTRL, KEY_SHIFT, KEY_META, KEY_CAPSLOCK, KEY_NUMLOCK, KEY_PRINT]:
+				return false
+			_reveal_title_prompt(true)
+			return true
+		elif event is InputEventJoypadButton and event.pressed:
+			_reveal_title_prompt(true)
+			return true
+		return false
+	# 1. 开场“按任意键开始”界面：接受任意键盘按键或手柄按键（屏蔽纯修饰键与鼠标）
+	if game.mode == "title" and title_stage == "prompt" and not update_overlay.visible:
+		if event is InputEventKey and event.pressed and not event.echo:
+			var kc: int = event.keycode
+			if kc in [KEY_ALT, KEY_CTRL, KEY_SHIFT, KEY_META, KEY_CAPSLOCK, KEY_NUMLOCK, KEY_PRINT]:
+				return false
+			enter_title_main_menu(false)
+			return true
+		elif event is InputEventJoypadButton and event.pressed:
+			enter_title_main_menu(false)
+			return true
+		return false
+
+	# 2. 键盘方向 / 确认 / 返回映射
+	if event is InputEventKey and event.pressed:
+		var kc: int = event.keycode
+		if kc == KEY_UP or kc == KEY_W:
+			return menu_navigate("up")
+		elif kc == KEY_DOWN or kc == KEY_S:
+			return menu_navigate("down")
+		elif kc == KEY_LEFT or kc == KEY_A:
+			return menu_navigate("left")
+		elif kc == KEY_RIGHT or kc == KEY_D:
+			return menu_navigate("right")
+		elif not event.echo:
+			if kc == KEY_C or kc == KEY_J or kc == KEY_SPACE or kc == KEY_ENTER or kc == KEY_KP_ENTER:
+				return menu_navigate("confirm")
+			elif kc == KEY_X or kc == KEY_K or kc == KEY_ESCAPE or kc == KEY_BACKSPACE:
+				return menu_navigate("back")
+			elif kc == KEY_M:
+				game.toggle_mute()
+				return true
+		return false
+
+	# 3. 手柄十字键 / A确认 / B返回 / Start恢复
+	if event is InputEventJoypadButton and event.pressed:
+		match event.button_index:
+			JOY_BUTTON_DPAD_UP: return menu_navigate("up")
+			JOY_BUTTON_DPAD_DOWN: return menu_navigate("down")
+			JOY_BUTTON_DPAD_LEFT: return menu_navigate("left")
+			JOY_BUTTON_DPAD_RIGHT: return menu_navigate("right")
+			JOY_BUTTON_A: return menu_navigate("confirm")
+			JOY_BUTTON_B, JOY_BUTTON_START: return menu_navigate("back")
+	return false
+
+func menu_navigate(action: String) -> bool:
+	# 按弹窗层级从顶到底路由，绝不穿透！
+	if update_overlay and update_overlay.visible:
+		return _nav_update_modal(action)
+	if controls_overlay and controls_overlay.visible:
+		if action == "confirm" or action == "back":
+			_play_back_tick()
+			close_controls()
+			return true
+		return true
+	if options_overlay and options_overlay.visible:
+		return _nav_options(action)
+	if room_overlay and room_overlay.visible:
+		return _nav_room_select(action)
+	if victory_overlay and victory_overlay.visible:
+		return _nav_victory(action)
+	if pause_overlay and pause_overlay.visible:
+		return _nav_pause(action)
+	if game and game.mode == "title" and title_stage == "main_menu":
+		return _nav_title_main(action)
+	return false
+
+func _nav_title_main(action: String) -> bool:
+	var n := _title_menu_btns.size()
+	if n == 0:
+		return false
+	if action == "up":
+		_title_idx = (_title_idx - 1 + n) % n
+		_play_nav_tick(true)
+		_refresh_title_selection(true)
+		return true
+	elif action == "down":
+		_title_idx = (_title_idx + 1) % n
+		_play_nav_tick(false)
+		_refresh_title_selection(true)
+		return true
+	elif action == "confirm":
+		_activate_title_item(_title_idx)
+		return true
+	return false
+
+func _activate_title_item(idx: int) -> void:
+	match idx:
+		0:
+			game.launch_from_title(0, true)
+		1:
+			_play_confirm_tick()
+			open_room_select()
+		2:
+			_play_confirm_tick()
+			open_options("title")
+		3:
+			_play_confirm_tick()
+			open_controls()
+		4:
+			_play_back_tick()
+			_fade_and_quit()
+
+func _refresh_title_selection(animate: bool = true) -> void:
+	for i in range(_title_menu_btns.size()):
+		_apply_menu_item_visual(_title_menu_btns[i], i == _title_idx, _title_menu_raw_labels[i], animate, 10.0)
+
+func _nav_room_select(action: String) -> bool:
+	var room_cnt := _room_btns.size()
+	var back_idx := room_cnt
+	if action == "back":
+		_play_back_tick()
+		close_room_select()
+		return true
+	elif action == "confirm":
+		if _room_idx == back_idx:
+			_play_back_tick()
+			close_room_select()
+		else:
+			if game.mode == "title":
+				game.launch_from_title(_room_idx, true)
+			else:
+				room_overlay.visible = false
+				game.start_chapter(_room_idx, false)
+		return true
+	elif action == "up":
+		if _room_idx == back_idx:
+			_room_idx = maxi(0, room_cnt - 2)
+		elif _room_idx >= 2:
+			_room_idx -= 2
+		else:
+			_room_idx = back_idx
+		_on_room_idx_changed()
+		return true
+	elif action == "down":
+		if _room_idx == back_idx:
+			_room_idx = 0
+		elif _room_idx + 2 < room_cnt:
+			_room_idx += 2
+		else:
+			_room_idx = back_idx
+		_on_room_idx_changed()
+		return true
+	elif action == "left":
+		if _room_idx < room_cnt and _room_idx % 2 == 1:
+			_room_idx -= 1
+			_on_room_idx_changed()
+		return true
+	elif action == "right":
+		if _room_idx < room_cnt and _room_idx % 2 == 0 and _room_idx + 1 < room_cnt:
+			_room_idx += 1
+			_on_room_idx_changed()
+		return true
+	return false
+
+func _on_room_idx_changed() -> void:
+	_play_nav_tick()
+	_refresh_room_selection()
+	if _room_idx < _room_btns.size() and game and game.mode == "title" and game.mountain_3d:
+		game.mountain_3d.set_room_focus(_room_idx)
+
+func _refresh_room_selection() -> void:
+	for i in range(_room_btns.size()):
+		_apply_menu_item_visual(_room_btns[i], i == _room_idx, _room_raw_labels[i], false, 0.0)
+	if _room_back_btn:
+		_apply_menu_item_visual(_room_back_btn, _room_idx == _room_btns.size(), "返回", false, 0.0)
+
+func _nav_options(action: String) -> bool:
+	var n := _options_btns.size()
+	if n == 0:
+		return false
+	if action == "back":
+		_play_back_tick()
+		close_options()
+		return true
+	elif action == "up":
+		_options_idx = (_options_idx - 1 + n) % n
+		_play_nav_tick(true)
+		refresh_options_labels()
+		return true
+	elif action == "down":
+		_options_idx = (_options_idx + 1) % n
+		_play_nav_tick(false)
+		refresh_options_labels()
+		return true
+	elif action == "left" or action == "right" or action == "confirm":
+		var dir := -1 if action == "left" else 1
+		_activate_option_row(_options_idx, dir, action == "confirm")
+		return true
+	return false
+
+func _activate_option_row(idx: int, dir: int, is_confirm: bool) -> void:
+	match idx:
+		0:
+			game.toggle_fullscreen()
+			_play_toggle_tick(game.fullscreen_enabled)
+		1:
+			game.set_bgm_option(not game.audio.bgm_enabled)
+			_play_toggle_tick(game.audio.bgm_enabled)
+		2:
+			game.toggle_mute()
+			_play_toggle_tick(not game.audio.muted)
+		3:
+			game.toggle_grab_mode()
+			_play_toggle_tick(game.grab_toggle_mode)
+		4:
+			game.cycle_screen_shake(dir)
+			_play_toggle_tick(game.screen_shake_scale > 0.05)
+		5:
+			game.set_rumble_option(not bool(game.phys.get("rumble_enabled", true)))
+			_play_toggle_tick(bool(game.phys.get("rumble_enabled", true)))
+		6:
+			game.set_tech_toast_option(not game.show_tech_toast)
+			_play_toggle_tick(game.show_tech_toast)
+		7:
+			if is_confirm:
+				_play_confirm_tick()
+				if String(_latest_release_info.get("status", "")) == "update_available":
+					open_update_modal(_latest_release_info)
+				else:
+					game.check_for_updates()
+		8:
+			if is_confirm:
+				_play_back_tick()
+				close_options()
+
+func _nav_pause(action: String) -> bool:
+	var n := _pause_btns.size()
+	if n == 0:
+		return false
+	if action == "back":
+		game.resume_game()
+		return true
+	elif action == "up":
+		_pause_idx = (_pause_idx - 1 + n) % n
+		_play_nav_tick(true)
+		_refresh_pause_selection(true)
+		return true
+	elif action == "down":
+		_pause_idx = (_pause_idx + 1) % n
+		_play_nav_tick(false)
+		_refresh_pause_selection(true)
+		return true
+	elif action == "confirm":
+		_activate_pause_item(_pause_idx)
+		return true
+	return false
+
+func _activate_pause_item(idx: int) -> void:
+	match idx:
+		0:
+			game.resume_game()
+		1:
+			game.resume_game()
+			game.retry_current_room()
+		2:
+			_play_confirm_tick()
+			pause_overlay.visible = false
+			open_room_select()
+		3:
+			_play_confirm_tick()
+			pause_overlay.visible = false
+			open_options("pause")
+		4:
+			_play_confirm_tick()
+			open_controls()
+		5:
+			_play_confirm_tick()
+			pause_overlay.visible = false
+			game.start_chapter(0, true)
+		6:
+			_play_back_tick()
+			game.back_to_title()
+		7:
+			_play_back_tick()
+			_fade_and_quit()
+
+func _refresh_pause_selection(animate: bool = true) -> void:
+	for i in range(_pause_btns.size()):
+		_apply_menu_item_visual(_pause_btns[i], i == _pause_idx, _pause_raw_labels[i], animate, 8.0)
+
+func _nav_victory(action: String) -> bool:
+	var n := _victory_btns.size()
+	if n == 0:
+		return false
+	if action == "left" or action == "up":
+		_victory_idx = (_victory_idx - 1 + n) % n
+		_play_nav_tick()
+		_refresh_victory_selection()
+		return true
+	elif action == "right" or action == "down":
+		_victory_idx = (_victory_idx + 1) % n
+		_play_nav_tick()
+		_refresh_victory_selection()
+		return true
+	elif action == "confirm":
+		_play_confirm_tick()
+		victory_overlay.visible = false
+		match _victory_idx:
+			0: game.start_chapter(0, true)
+			1: open_room_select()
+			2: game.back_to_title()
+		return true
+	elif action == "back":
+		_play_back_tick()
+		victory_overlay.visible = false
+		game.back_to_title()
+		return true
+	return false
+
+func _refresh_victory_selection() -> void:
+	for i in range(_victory_btns.size()):
+		_apply_menu_item_visual(_victory_btns[i], i == _victory_idx, _victory_raw_labels[i], false, 0.0)
+
+func _nav_update_modal(action: String) -> bool:
+	var n := _upd_btns.size()
+	if n == 0:
+		return false
+	if action == "back":
+		_play_back_tick()
+		game.cancel_update_download()
+		close_update_modal()
+		return true
+	elif action == "left" or action == "up":
+		_upd_idx = (_upd_idx - 1 + n) % n
+		_play_nav_tick()
+		_refresh_update_selection()
+		return true
+	elif action == "right" or action == "down":
+		_upd_idx = (_upd_idx + 1) % n
+		_play_nav_tick()
+		_refresh_update_selection()
+		return true
+	elif action == "confirm":
+		match _upd_idx:
+			0:
+				if not _upd_btn_install.disabled:
+					_play_confirm_tick()
+					_upd_btn_install.disabled = true
+					_upd_progress.visible = true
+					_upd_progress.value = 0.0
+					game.start_update_download(_latest_release_info)
+			1:
+				var u := String(_latest_release_info.get("html_url", ""))
+				if u != "":
+					_play_confirm_tick()
+					OS.shell_open(u)
+			2:
+				_play_back_tick()
+				game.cancel_update_download()
+				close_update_modal()
+		return true
+	return false
+
+func _refresh_update_selection() -> void:
+	for i in range(_upd_btns.size()):
+		_apply_menu_item_visual(_upd_btns[i], i == _upd_idx, _upd_raw_labels[i], false, 0.0)
+
+# ===========================================================================
+# 标题画面与原版风格主菜单
+# ===========================================================================
 func _build_title_screen() -> void:
-	# 透明全屏容器，完整透出背后的实时 3D 蔚蓝雪山与旋转月光！
 	title_overlay = _make_modal_overlay(0.0)
-	title_overlay.mouse_filter = Control.MOUSE_FILTER_PASS
 
-	# 1. 开场提示层（1:1 致敬原版《蔚蓝》无边框天空主标题 + 呼吸光感“按任意键开始”）
+	# 1. 开场提示层（1:1 原版《蔚蓝》无边框天空主标题 + 纯键盘/手柄提示）
 	_title_prompt_box = VBoxContainer.new()
 	_title_prompt_box.position = Vector2(240, 44)
 	_title_prompt_box.custom_minimum_size = Vector2(800, 620)
@@ -430,21 +908,23 @@ func _build_title_screen() -> void:
 	pill_center.add_child(pill)
 
 	_title_press_lbl = Label.new()
-	_title_press_lbl.text = "按 任意键 或 点击屏幕 开始攀登"
+	_title_press_lbl.text = "按 C / 空格 / 回车 / 手柄 A 开始攀登"
 	_title_press_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_style_label(_title_press_lbl, 16, Color("#edf8ff"))
 	pill.add_child(_title_press_lbl)
 
-	# 2. 侧滑玻璃感主菜单（按下任意键后，3D 雪山丝滑旋转至右侧，左侧流畅滑入菜单！）
+	# 2. 侧滑玻璃感主菜单（纯键盘/手柄导航，彻底脱离鼠标！）
 	_title_menu_panel = PanelContainer.new()
-	_title_menu_panel.add_theme_stylebox_override("panel", _make_box(Color(0.042, 0.064, 0.132, 0.78), Color(0.48, 0.84, 1.0, 0.36), 2, 12, 28, 24))
-	_title_menu_panel.position = Vector2(-460, 86)
-	_title_menu_panel.custom_minimum_size = Vector2(416, 548)
+	_title_menu_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_menu_panel.add_theme_stylebox_override("panel", _make_box(Color(0.042, 0.064, 0.132, 0.80), Color(0.48, 0.84, 1.0, 0.38), 2, 12, 28, 22))
+	_title_menu_panel.position = Vector2(-460, 76)
+	_title_menu_panel.custom_minimum_size = Vector2(424, 568)
 	_title_menu_panel.visible = false
 	title_overlay.add_child(_title_menu_panel)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 9)
 	_title_menu_panel.add_child(vb)
 
 	var eye := Label.new()
@@ -462,36 +942,28 @@ func _build_title_screen() -> void:
 	_style_label(sub, 15, Color("#a3c0e0"))
 	vb.add_child(sub)
 
-	var sp := Control.new(); sp.custom_minimum_size = Vector2(0, 10); vb.add_child(sp)
+	var sp := Control.new(); sp.custom_minimum_size = Vector2(0, 8); vb.add_child(sp)
 
 	_title_menu_btns.clear()
-	var b_start := _make_button("▶  攀登雪山 (开始 / 继续)", true, false, 16)
-	b_start.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b_start.pressed.connect(func(): game.launch_from_title(0, true))
-	_add_hover_anim(b_start, 10.0)
-	vb.add_child(b_start)
-	_title_menu_btns.append(b_start)
-
-	var b_rooms := _make_button("◈  选择房间 (3D 山体预览)", false, false, 15)
-	b_rooms.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b_rooms.pressed.connect(func(): open_room_select())
-	_add_hover_anim(b_rooms, 10.0)
-	vb.add_child(b_rooms)
-	_title_menu_btns.append(b_rooms)
-
-	var b_help := _make_button("❖  操作与进阶身法", false, false, 15)
-	b_help.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b_help.pressed.connect(func(): open_controls())
-	_add_hover_anim(b_help, 10.0)
-	vb.add_child(b_help)
-	_title_menu_btns.append(b_help)
-
-	var b_quit := _make_button("✕  退出游戏", false, true, 14)
-	b_quit.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b_quit.pressed.connect(func(): _fade_and_quit())
-	_add_hover_anim(b_quit, 10.0)
-	vb.add_child(b_quit)
-	_title_menu_btns.append(b_quit)
+	_title_menu_raw_labels = [
+		"攀登雪山（第一章）",
+		"选择房间（3D 山体预览）",
+		"选项设置（显示 / 音频 / 手感）",
+		"操作与进阶身法",
+		"退出游戏"
+	]
+	var specs := [
+		{"primary": true, "danger": false, "sz": 16},
+		{"primary": false, "danger": false, "sz": 15},
+		{"primary": false, "danger": false, "sz": 15},
+		{"primary": false, "danger": false, "sz": 15},
+		{"primary": false, "danger": true, "sz": 14}
+	]
+	for i in range(_title_menu_raw_labels.size()):
+		var b := _make_menu_item(_title_menu_raw_labels[i], specs[i]["primary"], specs[i]["danger"], specs[i]["sz"])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		vb.add_child(b)
+		_title_menu_btns.append(b)
 
 	var sp2 := Control.new(); sp2.size_flags_vertical = Control.SIZE_EXPAND_FILL; vb.add_child(sp2)
 
@@ -500,30 +972,17 @@ func _build_title_screen() -> void:
 	_style_label(lbl_title_stats, 13, Color("#ffd166"))
 	vb.add_child(lbl_title_stats)
 
-	var ver_row := HBoxContainer.new()
-	ver_row.add_theme_constant_override("separation", 8)
-	vb.add_child(ver_row)
 	_lbl_update_status = Label.new()
-	_lbl_update_status.text = "版本 v%s" % app_ver
-	_lbl_update_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_update_status.text = "版本 v%s · 可在「选项设置」中检查更新" % app_ver
 	_lbl_update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(_lbl_update_status, 11, Color("#7cd8ff"))
-	ver_row.add_child(_lbl_update_status)
-	_btn_update = _make_button("检查更新", false, false, 11)
-	_btn_update.custom_minimum_size = Vector2(84, 24)
-	_btn_update.pressed.connect(func():
-		if String(_latest_release_info.get("status", "")) == "update_available":
-			open_update_modal(_latest_release_info)
-		else:
-			game.check_for_updates()
-	)
-	ver_row.add_child(_btn_update)
+	vb.add_child(_lbl_update_status)
 
-	var foot := Label.new()
-	foot.text = "WASD/方向键 移动 · C/空格 跳跃 · X/Shift 冲刺 · Z/Ctrl 攀爬 · E/回车 读路牌 · F11 全屏"
-	foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(foot, 11, Color("#9bb6d6"))
-	vb.add_child(foot)
+	var nav_hint := Label.new()
+	nav_hint.text = "↑↓ / WS 选择   ·   C / 空格 / 回车 确认   ·   F11 切换窗口"
+	nav_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(nav_hint, 11, Color("#9bb6d6"))
+	vb.add_child(nav_hint)
 
 	var disc := Label.new()
 	disc.text = "原创代码遵循 MITNC-1.1 协议 · 非官方同人作品，与 Celeste 官方团队无关，附带 Celeste 64 素材版权归 Maddy Makes Games, Inc. 所有，仅限非商业用途。"
@@ -531,38 +990,121 @@ func _build_title_screen() -> void:
 	_style_label(disc, 10, Color(0.62, 0.72, 0.85, 0.78))
 	vb.add_child(disc)
 
-	# 3. 与自定义深色启动画面无缝衔接的开场黑幕淡出（彻底消除生硬跳切！）
+	_refresh_title_selection(false)
+
+	# 3. 1:1 电影感开机 Logo 渐显过场（像素雪山徽标 + 官方 ui_gameboot 钟鸣 + 远处风雪渐起 -> 无缝拉开 3D 蔚蓝雪山！）
 	_boot_veil = ColorRect.new()
 	_boot_veil.color = Color("#070a15")
 	_boot_veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_boot_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title_overlay.add_child(_boot_veil)
 
+	_boot_logo_box = CenterContainer.new()
+	_boot_logo_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_boot_logo_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_overlay.add_child(_boot_logo_box)
+
+	_boot_logo_card = VBoxContainer.new()
+	_boot_logo_card.alignment = BoxContainer.ALIGNMENT_CENTER
+	_boot_logo_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boot_logo_card.add_theme_constant_override("separation", 14)
+	_boot_logo_box.add_child(_boot_logo_card)
+
+	var icon_center := CenterContainer.new()
+	icon_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boot_logo_card.add_child(icon_center)
+	var logo_tex_path := "res://assets/branding/app_icon.png"
+	if ResourceLoader.exists(logo_tex_path):
+		var logo_tr := TextureRect.new()
+		logo_tr.texture = load(logo_tex_path)
+		logo_tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		logo_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo_tr.custom_minimum_size = Vector2(128, 128)
+		logo_tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon_center.add_child(logo_tr)
+
+	var b_title := Label.new()
+	b_title.text = "AZURE PEAK"
+	b_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(b_title, 44, Color.WHITE)
+	_boot_logo_card.add_child(b_title)
+
+	var b_sub := Label.new()
+	b_sub.text = "蔚 蓝 山 巅  ·  A CELESTE FAN TRIBUTE"
+	b_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(b_sub, 14, Color("#7cd8ff"))
+	_boot_logo_card.add_child(b_sub)
+
 	_play_boot_intro_reveal()
 
 func _play_boot_intro_reveal() -> void:
-	title_stage = "prompt"
+	title_stage = "logo"
 	title_overlay.visible = true
-	_title_prompt_box.visible = true
-	_title_prompt_box.modulate.a = 0.0
-	_title_prompt_box.position.y = 70.0
+	_title_prompt_box.visible = false
 	_title_menu_panel.visible = false
 	_boot_veil.visible = true
 	_boot_veil.modulate.a = 1.0
+	_boot_logo_box.visible = true
+	_boot_logo_card.modulate.a = 0.0
+	_boot_logo_card.scale = Vector2(0.93, 0.93)
+	_boot_logo_card.pivot_offset = Vector2(220, 110)
+
+	# 1. 开机瞬间：官方原版 ui_gameboot 钟鸣响起，0.65s 后雪山风雪声从远方山谷缓缓涌入！
+	if game and game.audio:
+		game.audio.stop_bgm(0.0)
+		game.audio.play_stinger("ui_gameboot")
+		game.audio.fade_ambience_to(AudioManager.AMB_BOOT_DB, 2.2, 0.65)
+
+	if _boot_seq_tween != null and _boot_seq_tween.is_valid():
+		_boot_seq_tween.kill()
+	_boot_seq_tween = create_tween()
+	_boot_seq_tween.tween_property(_boot_logo_card, "modulate:a", 1.0, 0.95).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_boot_seq_tween.parallel().tween_property(_boot_logo_card, "scale", Vector2.ONE, 1.80).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_boot_seq_tween.tween_interval(1.05)
+	_boot_seq_tween.tween_property(_boot_logo_card, "modulate:a", 0.0, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_boot_seq_tween.tween_callback(func(): _reveal_title_prompt(false))
+
+func _reveal_title_prompt(skipped_logo: bool) -> void:
+	if _boot_seq_tween != null and _boot_seq_tween.is_valid():
+		_boot_seq_tween.kill()
+		_boot_seq_tween = null
+	title_stage = "prompt"
+	_boot_logo_box.visible = false
+	_title_prompt_box.visible = true
+	_title_prompt_box.modulate.a = 0.0
+	_title_prompt_box.position.y = 66.0
+
+	# 2. 揭示 3D 雪山：风雪呼啸声抬升至开阔雪峰感，随后优雅淡入官方标题曲 Celeste_Fragments_-_Title_Screen！
+	if game and game.audio:
+		if skipped_logo:
+			game.audio.stop_stinger(0.35)
+		game.audio.fade_ambience_to(AudioManager.AMB_TITLE_DB, 1.5, 0.0)
+		game.audio.play_bgm_track("title", AudioManager.BGM_TITLE_DB, 3.0, 0.45 if skipped_logo else 1.25)
 
 	var tw := create_tween().set_parallel(true)
-	tw.tween_property(_boot_veil, "modulate:a", 0.0, 0.95).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(_title_prompt_box, "modulate:a", 1.0, 0.90).set_delay(0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(_title_prompt_box, "position:y", 44.0, 0.95).set_delay(0.35).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_boot_veil, "modulate:a", 0.0, 0.95 if not skipped_logo else 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_title_prompt_box, "modulate:a", 1.0, 0.85).set_delay(0.20).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_title_prompt_box, "position:y", 44.0, 0.90).set_delay(0.20).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	tw.chain().tween_callback(func(): _boot_veil.visible = false)
 
 func enter_title_main_menu(from_gameplay: bool = false) -> void:
+	if _boot_seq_tween != null and _boot_seq_tween.is_valid():
+		_boot_seq_tween.kill()
+		_boot_seq_tween = null
 	title_stage = "main_menu"
 	title_overlay.visible = true
 	_boot_veil.visible = false
+	_boot_logo_box.visible = false
 	if game and game.audio and not from_gameplay:
-		game.audio.play_sfx("ui_start", 0.01)
-		game.audio.ensure_bgm()
+		# 主菜单滑入：风雪略退居幕后，响起 1 遍清澈开场和弦；
+		# 若官方标题曲已在播则柔和压低让和弦呼吸后再渐回；若尚未起播则等和弦自然衰减 2.0s 后再丝滑淡入！
+		game.audio.fade_ambience_to(AudioManager.AMB_MENU_DB, 1.0, 0.0)
+		game.audio.play_stinger("ui_start")
+		if game.audio.is_bgm_playing() and game.audio.get_active_bgm_key() == "title":
+			game.audio.duck_bgm_briefly(-15.5, 1.35, AudioManager.BGM_TITLE_DB, 1.6)
+		else:
+			game.audio.play_bgm_track("title", AudioManager.BGM_TITLE_DB, 2.2, 2.0)
 	if game and game.mountain_3d:
 		game.mountain_3d.set_view("main_menu")
 
@@ -573,17 +1115,17 @@ func enter_title_main_menu(from_gameplay: bool = false) -> void:
 		tw_out.chain().tween_callback(func(): _title_prompt_box.visible = false)
 
 	_title_menu_panel.visible = true
-	_title_menu_panel.position = Vector2(-440, 86)
+	_title_menu_panel.position = Vector2(-440, 76)
 	_title_menu_panel.modulate.a = 0.0
+	_refresh_title_selection(false)
 	var tw_in := create_tween().set_parallel(true)
 	tw_in.tween_property(_title_menu_panel, "position:x", 54.0, 0.46).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	tw_in.tween_property(_title_menu_panel, "modulate:a", 1.0, 0.36).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	# 错峰逐项淡入，丝滑质感拉满！
 	for i in range(_title_menu_btns.size()):
 		var b: Button = _title_menu_btns[i]
 		b.modulate.a = 0.0
 		var bt := create_tween()
-		bt.tween_property(b, "modulate:a", 1.0, 0.26).set_delay(0.08 + float(i) * 0.055).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		bt.tween_property(b, "modulate:a", 1.0, 0.26).set_delay(0.08 + float(i) * 0.05).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func play_dive_out() -> void:
 	var tw := create_tween().set_parallel(true)
@@ -601,27 +1143,33 @@ func _fade_and_quit() -> void:
 	tw.tween_property(_boot_veil, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	tw.tween_callback(func(): game.quit_game())
 
+# ===========================================================================
+# 选关界面（方向键切房同步驱动右侧 3D 雪山镜头攀升预览！）
+# ===========================================================================
 func _build_room_select() -> void:
 	room_overlay = _make_modal_overlay(0.0)
 	room_overlay.visible = false
 
 	_room_card = PanelContainer.new()
-	_room_card.add_theme_stylebox_override("panel", _make_box(Color(0.042, 0.064, 0.132, 0.86), Color(0.53, 0.83, 1.0, 0.42), 2, 12, 24, 20))
-	_room_card.position = Vector2(54, 118)
-	_room_card.custom_minimum_size = Vector2(516, 480)
+	_room_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_room_card.add_theme_stylebox_override("panel", _make_box(Color(0.042, 0.064, 0.132, 0.88), Color(0.53, 0.83, 1.0, 0.44), 2, 12, 24, 20))
+	_room_card.position = Vector2(54, 108)
+	_room_card.custom_minimum_size = Vector2(528, 500)
 	room_overlay.add_child(_room_card)
 
 	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_theme_constant_override("separation", 10)
 	_room_card.add_child(vb)
 
 	var title := Label.new(); title.text = "第一章《遗忘都市》· 选关练习"; title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_style_label(title, 20, Color.WHITE); vb.add_child(title)
 
-	var tip := Label.new(); tip.text = "悬停房间时右侧 3D 雪山镜头将同步沿山体攀升预览高度"; tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var tip := Label.new(); tip.text = "使用方向键 / 摇杆切换房间，右侧 3D 雪山镜头将同步沿山体攀升"; tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_style_label(tip, 12, Color("#7cd8ff")); vb.add_child(tip)
 
 	room_grid = GridContainer.new()
+	room_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	room_grid.columns = 2
 	room_grid.add_theme_constant_override("h_separation", 8)
 	room_grid.add_theme_constant_override("v_separation", 8)
@@ -629,16 +1177,20 @@ func _build_room_select() -> void:
 
 	var sp := Control.new(); sp.size_flags_vertical = Control.SIZE_EXPAND_FILL; vb.add_child(sp)
 
-	var b_close := _make_button("← 返回", false, false, 14)
-	b_close.pressed.connect(func(): close_room_select())
-	vb.add_child(b_close)
+	_room_back_btn = _make_menu_item("返回", false, false, 14)
+	vb.add_child(_room_back_btn)
+	vb.add_child(_make_footer_hint("↑↓←→ 选择房间   ·   C / 回车 出发   ·   X / Esc 返回"))
 
 func open_room_select() -> void:
 	for ch in room_grid.get_children():
 		ch.queue_free()
+	_room_btns.clear()
+	_room_raw_labels.clear()
+
 	var is_title: bool = (game.mode == "title")
 	room_overlay.color = Color(0.02, 0.03, 0.07, 0.0 if is_title else 0.58)
-	var target_x: float = 54.0 if is_title else 382.0
+	var target_x: float = 54.0 if is_title else 376.0
+	_room_idx = 0 if is_title else clampi(game.room_index, 0, maxi(0, game.rooms_data.size() - 1))
 
 	if is_title and _title_menu_panel.visible:
 		var t_hide := create_tween().set_parallel(true)
@@ -646,7 +1198,7 @@ func open_room_select() -> void:
 		t_hide.tween_property(_title_menu_panel, "modulate:a", 0.0, 0.24)
 		t_hide.chain().tween_callback(func(): _title_menu_panel.visible = false)
 	if is_title and game.mountain_3d:
-		game.mountain_3d.set_room_focus(0)
+		game.mountain_3d.set_room_focus(_room_idx)
 		game.mountain_3d.set_view("room_select")
 
 	for idx in range(game.rooms_data.size()):
@@ -659,28 +1211,18 @@ func open_room_select() -> void:
 		var got := false
 		if b_def != null:
 			got = game.is_berry_saved(b_def["id"]) or game.session_berries.has(b_def["id"])
-		var suffix := (" [★]" if got else " [○]")
-		var b := _make_button(String(r["name"]) + suffix, idx == game.room_index and not is_title, false, 13)
-		b.custom_minimum_size = Vector2(228, 40)
-		var captured_idx := idx
-		b.mouse_entered.connect(func():
-			if game and game.audio:
-				game.audio.play_sfx("ui_select", 0.02, -7.0)
-			if game and game.mode == "title" and game.mountain_3d:
-				game.mountain_3d.set_room_focus(captured_idx)
-		)
-		b.pressed.connect(func():
-			if game.mode == "title":
-				game.launch_from_title(captured_idx, true)
-			else:
-				room_overlay.visible = false
-				game.start_chapter(captured_idx, false)
-		)
+		var label_txt := String(r["name"]) + (" [★]" if got else " [○]")
+		var b := _make_menu_item(label_txt, idx == game.room_index and not is_title, false, 13)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(236, 40)
 		room_grid.add_child(b)
+		_room_btns.append(b)
+		_room_raw_labels.append(label_txt)
 
+	_refresh_room_selection()
 	room_overlay.visible = true
 	room_overlay.modulate.a = 0.0
-	_room_card.position = Vector2(target_x - 48.0, 118.0)
+	_room_card.position = Vector2(target_x - 48.0, 108.0)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(room_overlay, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.tween_property(_room_card, "position:x", target_x, 0.36).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
@@ -698,19 +1240,123 @@ func close_room_select() -> void:
 			show_pause()
 	)
 
+# ===========================================================================
+# 原版《蔚蓝》风格「选项设置」面板（全键盘 / 手柄 ←→ 调节）
+# ===========================================================================
+func _build_options_modal() -> void:
+	options_overlay = _make_modal_overlay(0.58)
+	options_overlay.visible = false
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	options_overlay.add_child(center)
+
+	_options_card = PanelContainer.new()
+	_options_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_options_card.add_theme_stylebox_override("panel", _make_box(Color(0.042, 0.064, 0.136, 0.95), Color(0.53, 0.83, 1.0, 0.46), 2, 12, 28, 20))
+	_options_card.custom_minimum_size = Vector2(560, 0)
+	center.add_child(_options_card)
+
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 7)
+	_options_card.add_child(vb)
+
+	var title := Label.new(); title.text = "选项设置 · OPTIONS"; title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(title, 22, Color.WHITE); vb.add_child(title)
+
+	_options_btns.clear()
+	for i in range(9):
+		var b := _make_menu_item("", i == 8, false, 14)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT if i < 8 else HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(b)
+		_options_btns.append(b)
+
+	vb.add_child(_make_footer_hint("↑↓ 选择   ·   ←→ / C 切换设置   ·   X / Esc 返回"))
+
+func refresh_options_labels() -> void:
+	if _options_btns.size() < 9 or game == null:
+		return
+	var app_ver := String(ProjectSettings.get_setting("application/config/version", "1.0.0"))
+	var shake_txt := "100%"
+	if game.screen_shake_scale <= 0.05:
+		shake_txt = "关闭"
+	elif game.screen_shake_scale < 0.75:
+		shake_txt = "50%"
+	var upd_val := "v%s · 按确认检查" % app_ver
+	if String(_latest_release_info.get("status", "")) == "update_available":
+		upd_val = "发现新版本 %s · 按确认更新" % String(_latest_release_info.get("latest_version", ""))
+	elif _lbl_update_status and _lbl_update_status.text != "" and not _lbl_update_status.text.contains("选项设置"):
+		upd_val = _lbl_update_status.text
+
+	var labels: Array[String] = [
+		"显示模式：      ◀ %s ▶" % ("无边框全屏" if game.fullscreen_enabled else "窗口模式 (1280×720)"),
+		"背景雪山音乐：  ◀ %s ▶" % ("开启" if game.audio.bgm_enabled else "关闭"),
+		"总音频输出：    ◀ %s ▶" % ("静音" if game.audio.muted else "正常"),
+		"抓墙攀爬模式：  ◀ %s ▶" % ("按键切换" if game.grab_toggle_mode else "按住抓取"),
+		"屏幕震动强度：  ◀ %s ▶" % shake_txt,
+		"原生手柄震动：  ◀ %s ▶" % ("开启" if bool(game.phys.get("rumble_enabled", true)) else "关闭"),
+		"进阶身法提示：  ◀ %s ▶" % ("开启" if game.show_tech_toast else "关闭"),
+		"检查在线更新：  %s" % upd_val,
+		"返回"
+	]
+	for i in range(9):
+		_apply_menu_item_visual(_options_btns[i], i == _options_idx, labels[i], false, 0.0)
+
+	# 同步 F1 调试实验室复选框状态（若开启）
+	if chk_bgm: chk_bgm.button_pressed = game.audio.bgm_enabled
+	if chk_rumble: chk_rumble.button_pressed = bool(game.phys.get("rumble_enabled", true))
+	if chk_tech: chk_tech.button_pressed = game.show_tech_toast
+
+func open_options(return_to: String = "title") -> void:
+	_options_return_to = return_to
+	_options_idx = 0
+	if return_to == "title" and game.mountain_3d:
+		game.mountain_3d.set_view("controls")
+	refresh_options_labels()
+	options_overlay.visible = true
+	options_overlay.modulate.a = 0.0
+	_options_card.scale = Vector2(0.94, 0.94)
+	_options_card.pivot_offset = Vector2(280, 220)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(options_overlay, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_options_card, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func close_options(instant: bool = false) -> void:
+	if instant:
+		options_overlay.visible = false
+		return
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(options_overlay, "modulate:a", 0.0, 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.tween_property(_options_card, "scale", Vector2(0.95, 0.95), 0.16)
+	tw.chain().tween_callback(func():
+		options_overlay.visible = false
+		if _options_return_to == "title" and game.mode == "title":
+			if game.mountain_3d:
+				game.mountain_3d.set_view("main_menu")
+		elif _options_return_to == "pause" and game.mode == "paused":
+			show_pause()
+	)
+
+# ===========================================================================
+# 操作与进阶身法说明
+# ===========================================================================
 func _build_controls_modal() -> void:
 	controls_overlay = _make_modal_overlay(0.55)
 	controls_overlay.visible = false
 	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	controls_overlay.add_child(center)
 
 	_controls_card = PanelContainer.new()
+	_controls_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_controls_card.add_theme_stylebox_override("panel", _make_box(Color(0.045, 0.068, 0.138, 0.94), Color(0.53, 0.83, 1.0, 0.45), 2, 12, 28, 22))
 	_controls_card.custom_minimum_size = Vector2(720, 0)
 	center.add_child(_controls_card)
 
 	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_theme_constant_override("separation", 10)
 	_controls_card.add_child(vb)
 
@@ -719,11 +1365,11 @@ func _build_controls_modal() -> void:
 
 	var body := Label.new()
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.text = """【基础操作（支持手柄与手柄震动）】
-• 方向键 / WASD：移动与 8 向瞄准     • C / J / 空格：跳跃与蹬墙跳
-• X / K / Shift：8 向冲刺（带 GPU 水波纹扭曲）  • Z / L / Ctrl：抓墙攀爬
-• E / F / 回车（手柄 Y）：查看路牌（独立交互键，绝不与跳跃/上键冲突！）
-• R：极速重试当前房间   • F1：手感实验室 & 判定框   • F11 / Alt+Enter：全屏切换   • Esc：暂停
+	body.text = """【纯键盘 / 手柄操作（支持原生手柄震动）】
+• 方向键 / WASD / 左摇杆：移动与 8 向瞄准     • C / J / 空格 / 手柄 A：跳跃、蹬墙跳与确认
+• X / K / Shift / 手柄 X/B：8 向冲刺与取消返回  • Z / L / Ctrl / 手柄 LB/RB：抓墙攀爬
+• E / F / 回车 / 手柄 Y：查看路牌（独立交互键，绝不与跳跃/上键冲突！）
+• R / Back：极速重试   • Esc / Start：暂停菜单   • F11 / Alt+Enter：无边框全屏切换   • F1：手感实验室
 
 【纯第一章《遗忘都市》机制与进阶身法】
 • 土狼时间 (6帧) & 跳跃缓冲 (6帧) & 4px 头顶/冲刺角落校正；跳板完全还原 AutoJump 满高度弹跳
@@ -734,9 +1380,9 @@ func _build_controls_modal() -> void:
 	_style_label(body, 14, Color("#dceaff"))
 	vb.add_child(body)
 
-	var b_ok := _make_button("明白了", true, false, 15)
-	b_ok.pressed.connect(func(): close_controls())
-	vb.add_child(b_ok)
+	_controls_ok_btn = _make_menu_item("明白了", true, false, 15)
+	_apply_menu_item_visual(_controls_ok_btn, true, "明白了（按 C / 回车 / Esc 返回）", false, 0.0)
+	vb.add_child(_controls_ok_btn)
 
 func open_controls() -> void:
 	if game.mode == "title" and game.mountain_3d:
@@ -757,41 +1403,68 @@ func close_controls() -> void:
 	tw.tween_property(_controls_card, "scale", Vector2(0.95, 0.95), 0.18)
 	tw.chain().tween_callback(func(): controls_overlay.visible = false)
 
+# ===========================================================================
+# 暂停菜单
+# ===========================================================================
 func _build_pause_menu() -> void:
 	pause_overlay = _make_modal_overlay(0.58)
 	pause_overlay.visible = false
 	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pause_overlay.add_child(center)
 
 	_pause_card = PanelContainer.new()
-	_pause_card.add_theme_stylebox_override("panel", _make_box(Color(0.045, 0.068, 0.138, 0.94), Color(0.53, 0.83, 1.0, 0.45), 2, 12, 28, 22))
-	_pause_card.custom_minimum_size = Vector2(360, 0)
+	_pause_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_card.add_theme_stylebox_override("panel", _make_box(Color(0.045, 0.068, 0.138, 0.94), Color(0.53, 0.83, 1.0, 0.45), 2, 12, 28, 20))
+	_pause_card.custom_minimum_size = Vector2(380, 0)
 	center.add_child(_pause_card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 7)
 	_pause_card.add_child(vb)
 
-	var title := Label.new(); title.text = "已暂停"; title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var title := Label.new(); title.text = "已暂停 · PAUSED"; title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_style_label(title, 22, Color.WHITE); vb.add_child(title)
 
-	var b1 := _make_button("继续攀登", true); b1.pressed.connect(func(): game.resume_game()); vb.add_child(b1)
-	var b2 := _make_button("重试当前房间 (R)"); b2.pressed.connect(func(): game.resume_game(); game.retry_current_room()); vb.add_child(b2)
-	var b3 := _make_button("切换房间"); b3.pressed.connect(func(): pause_overlay.visible = false; open_room_select()); vb.add_child(b3)
-	var b4 := _make_button("操作与身法说明"); b4.pressed.connect(func(): open_controls()); vb.add_child(b4)
-	btn_grab_mode = _make_button("攀爬模式：按住抓取")
-	btn_grab_mode.pressed.connect(func(): game.toggle_grab_mode())
-	vb.add_child(btn_grab_mode)
-	var b5 := _make_button("重新开始整章", false, true); b5.pressed.connect(func(): pause_overlay.visible = false; game.start_chapter(0, true)); vb.add_child(b5)
-	var b6 := _make_button("返回主标题"); b6.pressed.connect(func(): game.back_to_title()); vb.add_child(b6)
-	var b7 := _make_button("退出游戏", false, true); b7.pressed.connect(func(): _fade_and_quit()); vb.add_child(b7)
+	_pause_btns.clear()
+	_pause_raw_labels = [
+		"继续攀登",
+		"重试当前房间 (R)",
+		"切换房间",
+		"选项设置",
+		"操作与身法说明",
+		"重新开始整章",
+		"返回主标题",
+		"退出游戏"
+	]
+	var pspecs := [
+		{"primary": true, "danger": false},
+		{"primary": false, "danger": false},
+		{"primary": false, "danger": false},
+		{"primary": false, "danger": false},
+		{"primary": false, "danger": false},
+		{"primary": false, "danger": true},
+		{"primary": false, "danger": false},
+		{"primary": false, "danger": true}
+	]
+	for i in range(_pause_raw_labels.size()):
+		var b := _make_menu_item(_pause_raw_labels[i], pspecs[i]["primary"], pspecs[i]["danger"], 14)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		vb.add_child(b)
+		_pause_btns.append(b)
+
+	vb.add_child(_make_footer_hint("↑↓ 选择   ·   C / 回车 确认   ·   X / Esc 继续"))
+	_refresh_pause_selection(false)
 
 func show_pause() -> void:
+	_pause_idx = 0
+	_refresh_pause_selection(false)
 	pause_overlay.visible = true
 	pause_overlay.modulate.a = 0.0
 	_pause_card.scale = Vector2(0.92, 0.92)
-	_pause_card.pivot_offset = Vector2(180, 180)
+	_pause_card.pivot_offset = Vector2(190, 200)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(pause_overlay, "modulate:a", 1.0, 0.20).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.tween_property(_pause_card, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -802,19 +1475,25 @@ func hide_pause() -> void:
 	tw.tween_property(_pause_card, "scale", Vector2(0.94, 0.94), 0.15)
 	tw.chain().tween_callback(func(): pause_overlay.visible = false)
 
+# ===========================================================================
+# 登顶明信片
+# ===========================================================================
 func _build_victory_postcard() -> void:
 	victory_overlay = _make_modal_overlay(0.65)
 	victory_overlay.visible = false
 	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	victory_overlay.add_child(center)
 
 	_victory_card = PanelContainer.new()
+	_victory_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_victory_card.add_theme_stylebox_override("panel", _make_box(Color(0.065, 0.095, 0.19, 0.96), Color("#ffd166"), 2, 12, 26, 22))
 	_victory_card.custom_minimum_size = Vector2(540, 0)
 	center.add_child(_victory_card)
 
 	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_theme_constant_override("separation", 10)
 	_victory_card.add_child(vb)
 
@@ -822,6 +1501,7 @@ func _build_victory_postcard() -> void:
 	if pc_tex:
 		var tr := TextureRect.new()
 		tr.texture = pc_tex
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		tr.custom_minimum_size = Vector2(488, 280)
@@ -834,6 +1514,7 @@ func _build_victory_postcard() -> void:
 	_style_label(q, 14, Color("#93acc9")); vb.add_child(q)
 
 	var stats := HBoxContainer.new()
+	stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stats.alignment = BoxContainer.ALIGNMENT_CENTER
 	stats.add_theme_constant_override("separation", 22)
 	vb.add_child(stats)
@@ -842,26 +1523,39 @@ func _build_victory_postcard() -> void:
 	lbl_v_deaths = Label.new(); _style_label(lbl_v_deaths, 17, Color("#ff6e82")); stats.add_child(lbl_v_deaths)
 
 	var acts := HBoxContainer.new()
+	acts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	acts.alignment = BoxContainer.ALIGNMENT_CENTER
 	acts.add_theme_constant_override("separation", 10)
 	vb.add_child(acts)
-	var b1 := _make_button("再次攀登", true); b1.pressed.connect(func(): victory_overlay.visible = false; game.start_chapter(0, true)); acts.add_child(b1)
-	var b2 := _make_button("补全草莓"); b2.pressed.connect(func(): victory_overlay.visible = false; open_room_select()); acts.add_child(b2)
-	var b3 := _make_button("返回主标题"); b3.pressed.connect(func(): victory_overlay.visible = false; game.back_to_title()); acts.add_child(b3)
 
+	_victory_btns.clear()
+	_victory_raw_labels = ["再次攀登", "补全草莓", "返回主标题"]
+	for i in range(3):
+		var b := _make_menu_item(_victory_raw_labels[i], i == 0, false, 14)
+		acts.add_child(b)
+		_victory_btns.append(b)
+	vb.add_child(_make_footer_hint("←→ 选择   ·   C / 回车 确认"))
+	_refresh_victory_selection()
+
+# ===========================================================================
+# 自动更新弹窗
+# ===========================================================================
 func _build_update_modal() -> void:
 	update_overlay = _make_modal_overlay(0.62)
 	update_overlay.visible = false
 	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	update_overlay.add_child(center)
 
 	_update_card = PanelContainer.new()
+	_update_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_update_card.add_theme_stylebox_override("panel", _make_box(Color(0.045, 0.068, 0.142, 0.96), Color("#5cffbf"), 2, 12, 26, 22))
 	_update_card.custom_minimum_size = Vector2(580, 0)
 	center.add_child(_update_card)
 
 	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_theme_constant_override("separation", 10)
 	_update_card.add_child(vb)
 
@@ -877,6 +1571,7 @@ func _build_update_modal() -> void:
 	vb.add_child(_upd_mode_lbl)
 
 	var scroll := ScrollContainer.new()
+	scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	scroll.custom_minimum_size = Vector2(520, 150)
 	vb.add_child(scroll)
 	_upd_notes_lbl = Label.new()
@@ -900,33 +1595,19 @@ func _build_update_modal() -> void:
 	vb.add_child(_upd_status_lbl)
 
 	var acts := HBoxContainer.new()
+	acts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	acts.alignment = BoxContainer.ALIGNMENT_CENTER
 	acts.add_theme_constant_override("separation", 10)
 	vb.add_child(acts)
 
-	_upd_btn_install = _make_button("立即下载并原地更新", true, false, 14)
-	_upd_btn_install.pressed.connect(func():
-		_upd_btn_install.disabled = true
-		_upd_progress.visible = true
-		_upd_progress.value = 0.0
-		game.start_update_download(_latest_release_info)
-	)
-	acts.add_child(_upd_btn_install)
-
-	_upd_btn_browser = _make_button("浏览器打开", false, false, 14)
-	_upd_btn_browser.pressed.connect(func():
-		var u := String(_latest_release_info.get("html_url", ""))
-		if u != "":
-			OS.shell_open(u)
-	)
-	acts.add_child(_upd_btn_browser)
-
-	_upd_btn_close = _make_button("稍后再说", false, false, 14)
-	_upd_btn_close.pressed.connect(func():
-		game.cancel_update_download()
-		close_update_modal()
-	)
-	acts.add_child(_upd_btn_close)
+	_upd_raw_labels = ["立即下载并原地更新", "浏览器打开", "稍后再说"]
+	_upd_btn_install = _make_menu_item(_upd_raw_labels[0], true, false, 14)
+	_upd_btn_browser = _make_menu_item(_upd_raw_labels[1], false, false, 14)
+	_upd_btn_close = _make_menu_item(_upd_raw_labels[2], false, false, 14)
+	_upd_btns = [_upd_btn_install, _upd_btn_browser, _upd_btn_close]
+	for b in _upd_btns:
+		acts.add_child(b)
+	vb.add_child(_make_footer_hint("←→ 选择   ·   C / 回车 确认   ·   X / Esc 关闭"))
 
 func open_update_modal(info: Dictionary) -> void:
 	_latest_release_info = info.duplicate(true)
@@ -945,6 +1626,8 @@ func open_update_modal(info: Dictionary) -> void:
 	_upd_status_lbl.text = "你的存档位于 %APPDATA%\\AzurePeak，更新绝不会丢失草莓与速通进度。"
 	_upd_status_lbl.add_theme_color_override("font_color", Color("#93acc9"))
 	_upd_btn_install.disabled = (String(info.get("download_url", "")) == "")
+	_upd_idx = 0 if not _upd_btn_install.disabled else 1
+	_refresh_update_selection()
 	update_overlay.visible = true
 	update_overlay.modulate.a = 0.0
 	_update_card.scale = Vector2(0.94, 0.94)
@@ -979,6 +1662,9 @@ func set_update_modal_status(msg: String, is_err: bool) -> void:
 	if is_err and _upd_btn_install:
 		_upd_btn_install.disabled = false
 
+# ===========================================================================
+# 开发者调试手感实验室 (F1，打开时临时显示鼠标，关闭立即隐藏)
+# ===========================================================================
 func _build_feel_lab() -> void:
 	lab_panel = PanelContainer.new()
 	lab_panel.add_theme_stylebox_override("panel", _make_box(Color(0.04, 0.06, 0.115, 0.94), Color(0.28, 0.90, 1.0, 0.48), 1, 6, 12, 10))
@@ -992,17 +1678,20 @@ func _build_feel_lab() -> void:
 	lab_panel.add_child(vb)
 
 	var hdr := HBoxContainer.new()
-	var hl := Label.new(); hl.text = "手感实验室 (F1)"; hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var hl := Label.new(); hl.text = "手感实验室 (F1 开关)"; hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_label(hl, 14, Color("#48e5ff")); hdr.add_child(hl)
-	var bcl := _make_button("✕", false, false, 12); bcl.pressed.connect(func(): lab_panel.visible = false); hdr.add_child(bcl)
+	var bcl := _make_menu_item("✕", false, false, 12, true)
+	bcl.text = "✕"
+	bcl.pressed.connect(func(): toggle_lab())
+	hdr.add_child(bcl)
 	vb.add_child(hdr)
 
 	lbl_telemetry = Label.new(); _style_label(lbl_telemetry, 12, Color("#dceaff")); vb.add_child(lbl_telemetry)
 
 	chk_hitboxes = _add_chk(vb, "显示碰撞箱 & 伤害箱", false, func(v): game.show_hitboxes = v)
-	chk_tech = _add_chk(vb, "显示进阶身法提示", true, func(v): game.show_tech_toast = v)
-	chk_bgm = _add_chk(vb, "背景雪山氛围音乐", true, func(v): game.audio.set_bgm_enabled(v))
-	chk_rumble = _add_chk(vb, "原生手柄震动反馈", true, func(v): game.phys["rumble_enabled"] = v)
+	chk_tech = _add_chk(vb, "显示进阶身法提示", true, func(v): game.set_tech_toast_option(v))
+	chk_bgm = _add_chk(vb, "背景雪山氛围音乐", true, func(v): game.set_bgm_option(v))
+	chk_rumble = _add_chk(vb, "原生手柄震动反馈", true, func(v): game.set_rumble_option(v))
 	chk_2dash = _add_chk(vb, "趣味模式：双段冲刺", false, func(v):
 		game.phys["max_dashes"] = 2 if v else 1
 		game.player.refill_dash(game.phys)
@@ -1036,7 +1725,8 @@ func _build_feel_lab() -> void:
 	)
 	lbl_time = s4["label"]; sld_time = s4["slider"]
 
-	var b_rst := _make_button("恢复原版默认参数", false, false, 12)
+	var b_rst := _make_menu_item("恢复原版默认参数", false, false, 12, true)
+	b_rst.text = "恢复原版默认参数"
 	b_rst.pressed.connect(func():
 		game.reset_physics_defaults()
 		chk_2dash.button_pressed = false
@@ -1070,6 +1760,8 @@ func _add_slider(parent: VBoxContainer, text: String, mn: float, mx: float, step
 
 func toggle_lab() -> void:
 	lab_panel.visible = not lab_panel.visible
+	if game:
+		game.sync_mouse_visibility()
 
 func show_tech(label_txt: String) -> void:
 	tech_label.text = label_txt
@@ -1120,13 +1812,16 @@ func set_update_status(status: String, msg: String, info: Dictionary = {}) -> vo
 			_lbl_update_status.add_theme_color_override("font_color", Color("#ff8a9e"))
 		else:
 			_lbl_update_status.add_theme_color_override("font_color", Color("#7cd8ff"))
-	if _btn_update:
-		_btn_update.text = "立即更新" if status == "available" else "检查更新"
+	refresh_options_labels()
 
 func show_victory(berries_str: String, time_str: String, deaths_str: String) -> void:
+	if game and game.audio:
+		game.audio.play_sfx("ui_postcard_flip", 0.01, 0.0)
 	lbl_v_berries.text = "草莓 " + berries_str
 	lbl_v_time.text = "用时 " + time_str
 	lbl_v_deaths.text = "重试 " + deaths_str
+	_victory_idx = 0
+	_refresh_victory_selection()
 	victory_overlay.visible = true
 	victory_overlay.modulate.a = 0.0
 	if _victory_card:
