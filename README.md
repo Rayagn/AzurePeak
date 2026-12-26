@@ -1,0 +1,77 @@
+# AZURE PEAK · 蔚蓝山巅
+
+> **非官方非商业同人作品声明 / Non-Commercial Fan Project Disclaimer**  
+> 本项目为个人非商业同人学习与娱乐作品，与 *Celeste* 官方开发团队（Maddy Makes Games / Extremely OK Games）无关，未获其官方认可或背书。  
+> 本仓库代码采用 [MIT License](./LICENSE)；`assets/celeste64/`、`assets/models3d/` 及衍生音频素材版权归 **Maddy Makes Games, Inc.** 及原作者所有，依官方 `EXOK/Celeste64` 许可条款仅限非商业同人用途（详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）。
+
+一款基于 **Godot 4.8** 开发的《蔚蓝 (Celeste)》第一章《遗忘都市》风格精准平台跳跃游戏：拥有 **实时 3D 旋转雪山标题界面**、**`320×180` 无损整数像素渲染管线**、**1:1 标定的原版物理与进阶身法**、**4 套自定义 GPU 着色器**、**46 条 48kHz 原声音效** 与 **29 项自动化物理回归测试**。
+
+---
+
+## 实机预览 / Screenshots
+
+| 实时 3D 雪山主菜单与镜头运镜 | 第一章重制红绿灯滑块 (`ZipMover`) |
+| :---: | :---: |
+| ![3D Mount Celeste Title](./docs/screenshots/title_3d_mountain.png) | ![ZipMover Room](./docs/screenshots/gameplay_zipmover.png) |
+| **第一章巨石坠落块 (`FallingBlock`) 与飞翼草莓** | **遗忘之巅双滑块接力登顶** |
+| ![FallingBlock Room](./docs/screenshots/gameplay_fallingblocks.png) | ![Summit Finale](./docs/screenshots/gameplay_summit.png) |
+
+---
+
+## 核心特性 / Features
+
+- **实时 3D 蔚蓝雪山标题与丝滑菜单动效**（`scripts/mountain_3d.gd` + `scripts/ui_manager.gd`）：
+  - 程序化低多边形折面雪峰 + 遗忘都市悬崖废墟 + 官方 `Celeste 64` 3D 模型（带骨骼待机动画的红发 Madeline、峰顶飘动旗帜、旋转 3D 草莓、卫星天线与雪松林）。
+  - 5 段 `Camera3D` 电影级平滑运镜（开场云海拉升 → 主菜单偏心构图 → 选关沿山体攀升预览 → 俯冲入山无缝切入关卡），进 2D 游玩后 3D 视口自动休眠零性能开销。
+- **1:1 对标原版 `Player.cs` 精准手感和物理**：
+  - 整数像素 + 余数步进碰撞；满跳高 `30px`、满速横跳 `68px`、单冲 `39px`、跳板无按键 `AutoJump` 满高 `68px`。
+  - 6 帧土狼时间与跳跃缓冲、4px 头顶/冲刺角落校正、精准 3 帧顿帧、**WaveDash (325 px/s)**、**Wallbounce**、**LiftBoost**、以及 1:1 **`WindMove`**（地面下蹲 `DuckWindMult=0` 完全抗风 + 迎风墙 3px 遮风）。
+- **纯第一章《遗忘都市》8 关体量**：
+  - 重制双端铸铁滑轮红绿灯滑块 (`ZipMover`)、巨石坠落块 (`FallingBlock`)、木板跳板 (`Spring`)、无缝裂纹暗墙 (`DashBlock`)、竖直崩塌墙 (`CrumbleBlock`)、禁冲刺飞翼草莓与中途存档点。
+- **GPU 渲染管线 & 音频**：
+  - `320×180` 像素 `SubViewport` 整数放大（1280×720 4× / 2K 8×）+ `PointLight2D` 实时 2D 点光源 + `GPUParticles2D` 双层雪花 + 4 个自定义 GPU 着色器（`dash_ripple`、`spotlight_wipe`、`angled_wipe`、`snow_atmosphere`）。
+  - 46 条 48kHz 原声 WAV 音效 + 立体声雪山配乐循环。
+
+---
+
+## 快速运行与下载 / Download & Play
+
+- **直接游玩（玩家推荐）**：前往右侧 **Releases** 下载最新的 `AzurePeak-vX.Y.Z-win64.zip`，解压后双击 `AzurePeak.exe` 即可运行（支持键盘与 Xbox/PS 手柄震动，存档保存在 `%APPDATA%\AzurePeak\`）。
+- **源码调试（开发者）**：使用 **Godot 4.8** 打开根目录下的 `project.godot`，按 `F5` 即可运行；或运行无头自动化验证：
+  ```bash
+  godot --headless --path . --script res://tests/verify_all.gd
+  ```
+
+---
+
+## 基础操作 / Controls
+
+| 按键 / 手柄 | 功能 |
+| :--- | :--- |
+| `← ↑ ↓ →` / `W A S D` / 左摇杆 | 移动与 8 向瞄准 |
+| `C` / `J` / `Space` / 手柄 `A` | 跳跃 / 蹬墙跳 / 确认对话 |
+| `X` / `K` / `Shift` / 手柄 `X/B` | 8 向冲刺 |
+| `Z` / `L` / `Ctrl` / 手柄 `LB/RB` | 抓墙攀爬（暂停菜单可切按键模式） |
+| `E` / `F` / `Enter` / 手柄 `Y` | 读路牌（独立交互键，不冲突跳跃/上键） |
+| `R` / 手柄 `Back` | 极速重试当前房间 |
+| `F1` / `F11` (`Alt+Enter`) / `Esc` | 手感实验室与判定框 / 全屏 / 暂停 |
+
+---
+
+## 版本迭代与发版流程 / Version Iteration & Release Workflow
+
+本项目遵循 [Semantic Versioning](https://semver.org/)（见 [VERSION](./VERSION) 与 [CHANGELOG.md](./CHANGELOG.md)）：
+
+1. **绑定仓库开启游戏内「检查更新」**：在 [scripts/constants.gd](./scripts/constants.gd) 中将 `GITHUB_REPO` 改为 `"你的用户名/你的仓库名"`。
+2. **本地一键升版本 + 自动跑测 + 打包**：
+   - 双击 [版本迭代发版.bat](./版本迭代发版.bat)，或在 PowerShell 执行：
+     ```powershell
+     .\release_version.ps1 -Bump patch -Notes "修复关卡细节与手感微调" -CommitAndTag
+     # 或新功能升级 minor (1.0.0 -> 1.1.0) / 大版本升级 major (1.0.0 -> 2.0.0)
+     ```
+   - 脚本会自动同步更新 `VERSION`、`project.godot`、`export_presets.cfg`、`CHANGELOG.md`，执行全部 29 项物理回归测试，生成本机已签名版 (`../AzurePeak_Release/`) 与纯净上传包 (`../AzurePeak_Release/dist/AzurePeak-vX.Y.Z-win64.zip`)，并自动创建 Git 提交与版本标签 `vX.Y.Z`。
+3. **推送标签自动触发 GitHub Actions 云端发版**：
+   ```bash
+   git push origin main --tags
+   ```
+   GitHub Actions（[.github/workflows/release.yml](./.github/workflows/release.yml)）会自动运行 29 项测试、构建 Windows x64 发行包并发布至 **GitHub Releases**，已安装旧版本的玩家点击游戏内「检查更新」即可收到新版本提示。

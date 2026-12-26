@@ -1,0 +1,8 @@
+Source: https://github.com/ExOK/Celeste64
+Branch: main
+Commit: 6edfe1ebd2a21a6134d7675a28e357891025407e (2026-09-07)
+Downloaded: 2026-12-18
+Scope: Content/ only (292 files, ~58 MB), plus repository ReadMe.md
+License: Celeste IP and all Content/ assets belong to Maddy Makes Games, Inc.
+         Non-commercial mods / levels / fan games may use Content/ assets
+         provided it is clear they are not made or endorsed by the Celeste team.

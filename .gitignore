@@ -1,0 +1,25 @@
+# Godot 4 auto-generated cache & imports
+.godot/
+.import/
+export.cfg
+
+# Local temporary scripts, logs & build artifacts
+*.tmp
+*.log
+tests/cap_*.gd
+tests/probe_*.gd
+
+# Never commit private keys, certificates, or exported binaries into source Git
+*.pfx
+*.p12
+*.cer
+*.exe
+*.pck
+*.zip
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.vscode/
