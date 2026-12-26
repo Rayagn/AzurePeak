@@ -9,9 +9,11 @@ $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $devDir     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir    = Split-Path -Parent $devDir
+$parentDir  = Split-Path -Parent $rootDir
 $releaseDir = Join-Path $rootDir 'AzurePeak_Release'
 $distDir    = Join-Path $releaseDir 'dist'
-$toolsDir   = Join-Path $rootDir 'tools\godot'
+$toolsRoot  = if (Test-Path (Join-Path $rootDir 'tools\godot')) { Join-Path $rootDir 'tools' } else { Join-Path $parentDir 'tools' }
+$toolsDir   = Join-Path $toolsRoot 'godot'
 $certDir    = Join-Path $toolsDir 'certs'
 
 $verFile    = Join-Path $devDir 'VERSION'
@@ -23,7 +25,7 @@ $winVersion = "$version.0"
 
 $godotCli   = Join-Path $toolsDir 'Godot_v4.8-stable_win64_console.exe'
 $rcedit     = Join-Path $toolsDir 'rcedit-x64.exe'
-$isccExe    = Join-Path $rootDir 'tools\innosetup\ISCC.exe'
+$isccExe    = Join-Path $toolsRoot 'innosetup\ISCC.exe'
 $issPath    = Join-Path $devDir 'installer\AzurePeak.iss'
 $rawTpl     = Join-Path $toolsDir 'export_templates\4.8.stable\windows_release_x86_64.exe'
 $brandedTpl = Join-Path $toolsDir 'export_templates\4.8.stable\windows_release_x86_64_branded.exe'
