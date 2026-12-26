@@ -14,9 +14,9 @@ const RENDER_SCALE: int = 4
 const TILE_SIZE: int = 8
 const FIXED_DT: float = 1.0 / 60.0
 
-# 版本与发行配置（发布到 GitHub 后把 GITHUB_REPO 改为 "你的用户名/仓库名" 即可启用游戏内「检查更新」）
+# 版本与发行配置（已绑定 GitHub Releases，游戏内「检查更新」自动拉取最新安装包/绿色包并 SHA-256 校验）
 const SAVE_FORMAT_VERSION: int = 1
-const GITHUB_REPO: String = ""
+const GITHUB_REPO: String = "Rayagn/AzurePeak"
 
 # 默认原版 Player.cs 精确物理参数
 const DEFAULT_PHYS: Dictionary = {

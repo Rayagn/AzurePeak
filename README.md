@@ -70,7 +70,7 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)（见 [VERSION](./VERSION) 与 [CHANGELOG.md](./CHANGELOG.md)）：
 
-1. **绑定仓库开启游戏内「检查更新」**：在 [scripts/constants.gd](./scripts/constants.gd) 中将 `GITHUB_REPO` 改为 `"你的用户名/你的仓库名"`。
+1. **在线更新已预绑定**：[scripts/constants.gd](./scripts/constants.gd) 中 `GITHUB_REPO` 已配置为 `"Rayagn/AzurePeak"`，发布 GitHub Release 后玩家在游戏内点击「检查更新」即可自动获取新版。
 2. **本地一键升版本 + 自动跑测 + 打包**：
    - 双击 [版本迭代发版.bat](./版本迭代发版.bat)，或在 PowerShell 执行：
      ```powershell
