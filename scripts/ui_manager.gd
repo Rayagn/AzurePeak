@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
 class_name UIManager
 extends CanvasLayer
 
@@ -525,7 +526,7 @@ func _build_title_screen() -> void:
 	vb.add_child(foot)
 
 	var disc := Label.new()
-	disc.text = "非官方同人作品，与 Celeste 官方团队无关。附带之 Celeste 64 素材版权归 Maddy Makes Games, Inc. 所有，仅用于非商业同人用途。"
+	disc.text = "原创代码遵循 MITNC-1.1 协议 · 非官方同人作品，与 Celeste 官方团队无关，附带 Celeste 64 素材版权归 Maddy Makes Games, Inc. 所有，仅限非商业用途。"
 	disc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(disc, 10, Color(0.62, 0.72, 0.85, 0.78))
 	vb.add_child(disc)

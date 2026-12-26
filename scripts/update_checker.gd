@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
 class_name UpdateChecker
 extends Node
 
@@ -291,7 +292,7 @@ func _on_dl_completed(result: int, response_code: int, _headers: PackedStringArr
 	download_ready.emit(_target_dl_path, _target_is_installer)
 
 static func build_portable_updater_script(old_pid: int, zip_path: String, target_dir: String, temp_dir: String) -> String:
-	# 严格只备份与替换本游戏已知 4 个程序文件，绝不触碰目录内其他任何用户文件；若失败自动回滚恢复旧版！
+	# 严格只备份与替换本游戏已知 5 个受管程序与许可文件，绝不触碰目录内其他任何用户文件；若失败自动回滚恢复旧版！
 	return """$ErrorActionPreference = 'Stop'
 $oldPid    = %d
 $zipPath   = '%s'
@@ -299,7 +300,7 @@ $targetDir = '%s'
 $tempDir   = '%s'
 $backupDir = Join-Path $targetDir '_azurepeak_update_backup'
 $stageDir  = Join-Path $tempDir 'extracted'
-$managed   = @('AzurePeak.exe', 'AzurePeak.pck', '使用说明.txt', 'NOTICE.txt')
+$managed   = @('AzurePeak.exe', 'AzurePeak.pck', '使用说明.txt', 'LICENSE.txt', 'NOTICE.txt')
 
 # 1. 等待旧游戏进程完全退出释放文件锁
 for ($i = 0; $i -lt 80; $i++) {

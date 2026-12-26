@@ -1,4 +1,5 @@
 ﻿; =============================================================================
+; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ; AZURE PEAK (蔚蓝山巅) — Windows Installer & Surgical Clean Uninstaller
 ; Inno Setup 7 Script
 ; - Remembers user-chosen install directory automatically on version upgrades
@@ -91,6 +92,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\AzurePeak.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\AzurePeak.pck"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\.azurepeak_installed"; DestDir: "{app}"; Flags: ignoreversion
 

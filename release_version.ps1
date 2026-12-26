@@ -1,4 +1,5 @@
-﻿param(
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+param(
     [ValidateSet('', 'patch', 'minor', 'major')]
     [string]$Bump = '',
     [string]$Version = '',

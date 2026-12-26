@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
 extends SceneTree
 
 # Godot 4.8 自动化全套核心物理 / 大地图镜头跟踪 / 中途存档点 / 官方 48kHz 音频 / 死亡光效验证脚本

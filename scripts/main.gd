@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
 extends Node
 
 # AZURE PEAK (Godot 4.8) 主控场景：

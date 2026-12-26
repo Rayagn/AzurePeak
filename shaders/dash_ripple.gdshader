@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
 shader_type canvas_item;
 
 // 原版《蔚蓝》标志性冲刺屏幕空间水波纹扭曲 + 细微 RGB 色散 Shader！

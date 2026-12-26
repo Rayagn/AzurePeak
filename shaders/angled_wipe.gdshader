@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
 shader_type canvas_item;
 
 // 移植自官方 EXOK/Celeste64 Source/Screenwipes/AngledWipe.cs（MIT 许可）GPU 着色器！

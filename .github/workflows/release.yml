@@ -87,7 +87,7 @@ jobs:
             --set-version-string "ProductName" "Azure Peak" `
             --set-version-string "FileDescription" "Azure Peak v$ver (Chapter 1: Forsaken City)" `
             --set-version-string "CompanyName" "Azure Peak Studio" `
-            --set-version-string "LegalCopyright" "Unofficial non-commercial fan project; includes EXOK/Celeste64 non-commercial assets." `
+            --set-version-string "LegalCopyright" "Copyright (c) 2026 Azure Peak Studio (MITNC-1.1); includes EXOK/Celeste64 non-commercial assets." `
             --set-version-string "OriginalFilename" "AzurePeak.exe"
 
           & $godot --headless --path . --import
@@ -103,6 +103,7 @@ jobs:
           if (-not (Test-Path "$outDir\AzurePeak.exe") -or -not (Test-Path "$outDir\AzurePeak.pck")) {
             throw "Export failed!"
           }
+          Copy-Item "LICENSE" "$outDir\LICENSE.txt"
           Copy-Item "THIRD_PARTY_NOTICES.md" "$outDir\NOTICE.txt"
           Copy-Item "README.md" "$outDir\使用说明.txt"
 

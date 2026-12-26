@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
 class_name HDOverlay
 extends Node2D
 

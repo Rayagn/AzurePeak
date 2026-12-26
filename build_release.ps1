@@ -1,4 +1,5 @@
-﻿param(
+﻿# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+param(
     [switch]$SkipTests,
     [switch]$SkipLocalSign
 )
@@ -70,7 +71,7 @@ Copy-Item -LiteralPath $rawTpl -Destination $brandedTpl -Force
     --set-version-string 'ProductName' 'Azure Peak' `
     --set-version-string 'FileDescription' "Azure Peak v$version (蔚蓝山巅 · 第一章《遗忘都市》)" `
     --set-version-string 'CompanyName' 'Azure Peak Studio' `
-    --set-version-string 'LegalCopyright' 'Unofficial non-commercial fan project; includes EXOK/Celeste64 non-commercial assets.' `
+    --set-version-string 'LegalCopyright' 'Copyright (c) 2026 Azure Peak Studio (MITNC-1.1); includes EXOK/Celeste64 non-commercial assets.' `
     --set-version-string 'OriginalFilename' 'AzurePeak.exe' `
     --set-version-string 'InternalName' 'AzurePeak'
 if ($LASTEXITCODE -ne 0) {
@@ -114,7 +115,7 @@ $readmePublic = @"
 • 玩家专属存档与着色器缓存位于：
   %APPDATA%\AzurePeak\azure_peak_save.json
 
-注：本项目为免费开源非商业同人软件，未购买商业代码签名证书。
+注：本项目为免费非商业同人软件（原创源码采用 MITNC-1.1 / LicenseRef-MITNC-1.1 协议，详见同目录 LICENSE.txt），未购买商业代码签名证书。
 首次启动若遇到 Windows SmartScreen 提示，点击「更多信息」->「仍要运行」即可。
 
 【基础操作（支持键盘与 Xbox/PS 手柄及手柄震动）】
@@ -143,13 +144,19 @@ AZURE PEAK — 非官方非商业同人作品声明 (NOTICE)
    48kHz 原声音效/配乐源自官方公开发布的 EXOK/Celeste64 仓库之 Content/ 目录，
    其版权归 Maddy Makes Games, Inc. 所有，仅严格用于非商业同人用途，请勿用于任何商业分发。
 
-3. 引擎基础：Godot Engine 4.8 (MIT License)。
+3. 本项目原创代码、着色器与脚本遵循 MIT + No Capture License (MITNC-1.1, SPDX: LicenseRef-MITNC-1.1)，
+   完整协议条款详见同目录 LICENSE.txt（第三方 Celeste 64 素材除外）。
+
+4. 引擎基础：Godot Engine 4.8 (MIT License)。
 "@
 
 $readmePath = Join-Path $releaseDir '使用说明.txt'
 $noticePath = Join-Path $releaseDir 'NOTICE.txt'
+$licenseSrc = Join-Path $devDir 'LICENSE'
+$licenseDst = Join-Path $releaseDir 'LICENSE.txt'
 [System.IO.File]::WriteAllText($readmePath, $readmePublic, (New-Object System.Text.UTF8Encoding($true)))
 [System.IO.File]::WriteAllText($noticePath, $noticeContent, (New-Object System.Text.UTF8Encoding($true)))
+Copy-Item -LiteralPath $licenseSrc -Destination $licenseDst -Force
 
 # 6. Build clean public GitHub Releases artifacts (Portable ZIP + Standard Windows Installer & Clean Uninstaller) BEFORE local self-signing!
 Write-Host ("[6/8] Packaging Portable ZIP -> dist\AzurePeak-v{0}-win64.zip..." -f $version)
@@ -158,7 +165,7 @@ if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 $stageZip = Join-Path $distDir "_stage_zip_v$version"
 if (Test-Path $stageZip) { Remove-Item -LiteralPath $stageZip -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stageZip | Out-Null
-Copy-Item -LiteralPath $outExe, $outPck, $readmePath, $noticePath -Destination $stageZip
+Copy-Item -LiteralPath $outExe, $outPck, $readmePath, $licenseDst, $noticePath -Destination $stageZip
 [System.IO.Compression.ZipFile]::CreateFromDirectory($stageZip, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 Remove-Item -LiteralPath $stageZip -Recurse -Force
 $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
@@ -171,7 +178,7 @@ if ((Test-Path $isccExe) -and (Test-Path $issPath)) {
     $stageInst = Join-Path $distDir "_stage_inst_v$version"
     if (Test-Path $stageInst) { Remove-Item -LiteralPath $stageInst -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $stageInst | Out-Null
-    Copy-Item -LiteralPath $outExe, $outPck, $readmePath, $noticePath -Destination $stageInst
+    Copy-Item -LiteralPath $outExe, $outPck, $readmePath, $licenseDst, $noticePath -Destination $stageInst
     [System.IO.File]::WriteAllText((Join-Path $stageInst '.azurepeak_installed'), "installed=1`nversion=$version`n", (New-Object System.Text.UTF8Encoding($false)))
 
     & $isccExe /Q `

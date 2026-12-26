@@ -2,7 +2,7 @@
 
 > **非官方非商业同人作品声明 / Non-Commercial Fan Project Disclaimer**  
 > 本项目为个人非商业同人学习与娱乐作品，与 *Celeste* 官方开发团队（Maddy Makes Games / Extremely OK Games）无关，未获其官方认可或背书。  
-> 本仓库代码采用 [MIT License](./LICENSE)；`assets/celeste64/`、`assets/models3d/` 及衍生音频素材版权归 **Maddy Makes Games, Inc.** 及原作者所有，依官方 `EXOK/Celeste64` 许可条款仅限非商业同人用途（详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）。
+> 本仓库原创代码、着色器、关卡布局与构建/安装脚本采用 **[MIT + No Capture License (MITNC-1.1)](./LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.1`，Source-Available 非 OSI 开源协议，禁止受排除 AI 实验室抓取与不对称使用）；`assets/celeste64/`、`assets/models3d/` 及衍生音频素材版权归 **Maddy Makes Games, Inc.** 及原作者所有，依官方 `EXOK/Celeste64` 许可条款仅限非商业同人用途（详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）。
 
 一款基于 **Godot 4.8** 开发的《蔚蓝 (Celeste)》第一章《遗忘都市》风格精准平台跳跃游戏：拥有 **实时 3D 旋转雪山标题界面**、**`320×180` 无损整数像素渲染管线**、**1:1 标定的原版物理与进阶身法**、**4 套自定义 GPU 着色器**、**46 条 48kHz 原声音效**、**标准 Windows 安装/无残留卸载与游戏内一键自动更新体系**，以及 **30 项自动化回归测试**。
 

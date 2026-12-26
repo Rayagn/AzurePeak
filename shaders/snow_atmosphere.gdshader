@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
 shader_type canvas_item;
 
 // 高海拔雪山氛围层：轻柔流动山谷冷雾 + 电影级微暗角（绝不压暗前景视线！）

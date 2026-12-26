@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
 shader_type canvas_item;
 
 // 1:1 复刻原版《蔚蓝》Celeste.SpotlightWipe 黑屏圆形聚光灯聚焦遮罩着色器
