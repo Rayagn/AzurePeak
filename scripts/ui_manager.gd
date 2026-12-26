@@ -39,7 +39,17 @@ var _title_pulse_t: float = 0.0
 var lbl_title_stats: Label
 var _btn_update: Button
 var _lbl_update_status: Label
-var _pending_release_url: String = ""
+var _latest_release_info: Dictionary = {}
+var update_overlay: ColorRect
+var _update_card: PanelContainer
+var _upd_title_lbl: Label
+var _upd_mode_lbl: Label
+var _upd_notes_lbl: Label
+var _upd_progress: ProgressBar
+var _upd_status_lbl: Label
+var _upd_btn_install: Button
+var _upd_btn_browser: Button
+var _upd_btn_close: Button
 var room_overlay: ColorRect
 var _room_card: PanelContainer
 var room_grid: GridContainer
@@ -88,6 +98,7 @@ func setup(p_game, p_art) -> void:
 	_build_controls_modal()
 	_build_pause_menu()
 	_build_victory_postcard()
+	_build_update_modal()
 	_build_feel_lab()
 
 func _init_fonts() -> void:
@@ -500,8 +511,8 @@ func _build_title_screen() -> void:
 	_btn_update = _make_button("检查更新", false, false, 11)
 	_btn_update.custom_minimum_size = Vector2(84, 24)
 	_btn_update.pressed.connect(func():
-		if _pending_release_url != "":
-			OS.shell_open(_pending_release_url)
+		if String(_latest_release_info.get("status", "")) == "update_available":
+			open_update_modal(_latest_release_info)
 		else:
 			game.check_for_updates()
 	)
@@ -837,6 +848,136 @@ func _build_victory_postcard() -> void:
 	var b2 := _make_button("补全草莓"); b2.pressed.connect(func(): victory_overlay.visible = false; open_room_select()); acts.add_child(b2)
 	var b3 := _make_button("返回主标题"); b3.pressed.connect(func(): victory_overlay.visible = false; game.back_to_title()); acts.add_child(b3)
 
+func _build_update_modal() -> void:
+	update_overlay = _make_modal_overlay(0.62)
+	update_overlay.visible = false
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	update_overlay.add_child(center)
+
+	_update_card = PanelContainer.new()
+	_update_card.add_theme_stylebox_override("panel", _make_box(Color(0.045, 0.068, 0.142, 0.96), Color("#5cffbf"), 2, 12, 26, 22))
+	_update_card.custom_minimum_size = Vector2(580, 0)
+	center.add_child(_update_card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	_update_card.add_child(vb)
+
+	_upd_title_lbl = Label.new()
+	_upd_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_upd_title_lbl, 21, Color.WHITE)
+	vb.add_child(_upd_title_lbl)
+
+	_upd_mode_lbl = Label.new()
+	_upd_mode_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_upd_mode_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_upd_mode_lbl, 12, Color("#7cd8ff"))
+	vb.add_child(_upd_mode_lbl)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(520, 150)
+	vb.add_child(scroll)
+	_upd_notes_lbl = Label.new()
+	_upd_notes_lbl.custom_minimum_size = Vector2(500, 0)
+	_upd_notes_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_upd_notes_lbl, 13, Color("#dceaff"))
+	scroll.add_child(_upd_notes_lbl)
+
+	_upd_progress = ProgressBar.new()
+	_upd_progress.min_value = 0.0
+	_upd_progress.max_value = 100.0
+	_upd_progress.value = 0.0
+	_upd_progress.custom_minimum_size = Vector2(0, 20)
+	_upd_progress.visible = false
+	vb.add_child(_upd_progress)
+
+	_upd_status_lbl = Label.new()
+	_upd_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_upd_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_upd_status_lbl, 12, Color("#5cffbf"))
+	vb.add_child(_upd_status_lbl)
+
+	var acts := HBoxContainer.new()
+	acts.alignment = BoxContainer.ALIGNMENT_CENTER
+	acts.add_theme_constant_override("separation", 10)
+	vb.add_child(acts)
+
+	_upd_btn_install = _make_button("立即下载并原地更新", true, false, 14)
+	_upd_btn_install.pressed.connect(func():
+		_upd_btn_install.disabled = true
+		_upd_progress.visible = true
+		_upd_progress.value = 0.0
+		game.start_update_download(_latest_release_info)
+	)
+	acts.add_child(_upd_btn_install)
+
+	_upd_btn_browser = _make_button("浏览器打开", false, false, 14)
+	_upd_btn_browser.pressed.connect(func():
+		var u := String(_latest_release_info.get("html_url", ""))
+		if u != "":
+			OS.shell_open(u)
+	)
+	acts.add_child(_upd_btn_browser)
+
+	_upd_btn_close = _make_button("稍后再说", false, false, 14)
+	_upd_btn_close.pressed.connect(func():
+		game.cancel_update_download()
+		close_update_modal()
+	)
+	acts.add_child(_upd_btn_close)
+
+func open_update_modal(info: Dictionary) -> void:
+	_latest_release_info = info.duplicate(true)
+	var cur := String(info.get("current_version", "1.0.0"))
+	var lat := String(info.get("latest_version", ""))
+	var is_inst := bool(info.get("is_installer", false))
+	var sz_mb := float(int(info.get("download_size", 0))) / 1048576.0
+	_upd_title_lbl.text = "发现新版本：v%s  →  %s" % [cur, lat]
+	var mode_txt := ("安装版原地静默覆盖更新（自动沿用原安装路径，完整保留存档）" if is_inst else "绿色版原地热替换更新（保留原目录与存档，失败自动回滚）")
+	if sz_mb > 0.1:
+		mode_txt += "\n更新包：%s (%.1f MB) · 自动 SHA-256 安全校验" % [String(info.get("download_name", "")), sz_mb]
+	_upd_mode_lbl.text = mode_txt
+	_upd_notes_lbl.text = String(info.get("notes", ""))
+	_upd_progress.visible = false
+	_upd_progress.value = 0.0
+	_upd_status_lbl.text = "你的存档位于 %APPDATA%\\AzurePeak，更新绝不会丢失草莓与速通进度。"
+	_upd_status_lbl.add_theme_color_override("font_color", Color("#93acc9"))
+	_upd_btn_install.disabled = (String(info.get("download_url", "")) == "")
+	update_overlay.visible = true
+	update_overlay.modulate.a = 0.0
+	_update_card.scale = Vector2(0.94, 0.94)
+	_update_card.pivot_offset = Vector2(290, 190)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(update_overlay, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_update_card, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func close_update_modal(instant: bool = false) -> void:
+	if instant:
+		update_overlay.visible = false
+		return
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(update_overlay, "modulate:a", 0.0, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.tween_property(_update_card, "scale", Vector2(0.95, 0.95), 0.18)
+	tw.chain().tween_callback(func(): update_overlay.visible = false)
+
+func update_download_progress(downloaded: int, total: int) -> void:
+	_upd_progress.visible = true
+	var dl_mb := float(downloaded) / 1048576.0
+	if total > 0:
+		var tot_mb := float(total) / 1048576.0
+		_upd_progress.value = clampf((float(downloaded) / float(total)) * 100.0, 0.0, 100.0)
+		_upd_status_lbl.text = "正在下载更新包：%.1f MB / %.1f MB (%.0f%%)" % [dl_mb, tot_mb, _upd_progress.value]
+	else:
+		_upd_status_lbl.text = "正在下载更新包：%.1f MB ..." % dl_mb
+
+func set_update_modal_status(msg: String, is_err: bool) -> void:
+	if _upd_status_lbl:
+		_upd_status_lbl.text = msg
+		_upd_status_lbl.add_theme_color_override("font_color", Color("#ff8a9e") if is_err else Color("#5cffbf"))
+	if is_err and _upd_btn_install:
+		_upd_btn_install.disabled = false
+
 func _build_feel_lab() -> void:
 	lab_panel = PanelContainer.new()
 	lab_panel.add_theme_stylebox_override("panel", _make_box(Color(0.04, 0.06, 0.115, 0.94), Color(0.28, 0.90, 1.0, 0.48), 1, 6, 12, 10))
@@ -967,8 +1108,9 @@ func update_telemetry(p) -> void:
 func update_title_stats(text: String) -> void:
 	lbl_title_stats.text = text
 
-func set_update_status(status: String, msg: String, release_url: String) -> void:
-	_pending_release_url = release_url if status == "available" else ""
+func set_update_status(status: String, msg: String, info: Dictionary = {}) -> void:
+	if not info.is_empty():
+		_latest_release_info = info.duplicate(true)
 	if _lbl_update_status:
 		_lbl_update_status.text = msg
 		if status == "available":
@@ -978,7 +1120,7 @@ func set_update_status(status: String, msg: String, release_url: String) -> void
 		else:
 			_lbl_update_status.add_theme_color_override("font_color", Color("#7cd8ff"))
 	if _btn_update:
-		_btn_update.text = "前往下载 ↗" if status == "available" else "检查更新"
+		_btn_update.text = "立即更新" if status == "available" else "检查更新"
 
 func show_victory(berries_str: String, time_str: String, deaths_str: String) -> void:
 	lbl_v_berries.text = "草莓 " + berries_str

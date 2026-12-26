@@ -22,6 +22,8 @@ $winVersion = "$version.0"
 
 $godotCli   = Join-Path $toolsDir 'Godot_v4.8-stable_win64_console.exe'
 $rcedit     = Join-Path $toolsDir 'rcedit-x64.exe'
+$isccExe    = Join-Path $rootDir 'tools\innosetup\ISCC.exe'
+$issPath    = Join-Path $devDir 'installer\AzurePeak.iss'
 $rawTpl     = Join-Path $toolsDir 'export_templates\4.8.stable\windows_release_x86_64.exe'
 $brandedTpl = Join-Path $toolsDir 'export_templates\4.8.stable\windows_release_x86_64_branded.exe'
 $icoPath    = Join-Path $devDir 'assets\branding\app_icon.ico'
@@ -42,22 +44,24 @@ Write-Host ("  AZURE PEAK v{0} - Release Packaging Pipeline (Win64)" -f $version
 Write-Host '========================================================'
 
 # 1. Import latest assets into .godot cache
-Write-Host '[1/7] Importing latest 3D models, branding & game assets...'
+Write-Host '[1/8] Importing latest 3D models, branding & game assets...'
 & $godotCli --headless --path $devDir --import | Out-Null
 
 # 2. Run automated regression suite before building Release
 if (-not $SkipTests) {
-    Write-Host '[2/7] Running automated verification suite (verify_all.gd)...'
-    & $godotCli --headless --path $devDir --script res://tests/verify_all.gd
-    if ($LASTEXITCODE -ne 0) {
-        throw "Verification failed (exit code $LASTEXITCODE); aborting Release build."
+    Write-Host '[2/8] Running automated verification suite (verify_all.gd)...'
+    $testLines = & $godotCli --headless --path $devDir --script res://tests/verify_all.gd
+    $testLines | ForEach-Object { Write-Host $_ }
+    $summaryLine = ($testLines | Where-Object { $_ -match '^=== SUMMARY: (\d+) PASS, (\d+) FAIL ===$' } | Select-Object -Last 1)
+    if ($LASTEXITCODE -ne 0 -or -not $summaryLine -or ($summaryLine -notmatch '0 FAIL ===$')) {
+        throw "Verification failed (exit=$LASTEXITCODE, summary='$summaryLine'); aborting Release build."
     }
 } else {
-    Write-Host '[2/7] Skipping automated tests (-SkipTests).'
+    Write-Host '[2/8] Skipping automated tests (-SkipTests).'
 }
 
 # 3. Brand the Windows release template via rcedit with dynamic VERSION
-Write-Host ("[3/7] Stamping custom icon & PE version v{0} via rcedit..." -f $winVersion)
+Write-Host ("[3/8] Stamping custom icon & PE version v{0} via rcedit..." -f $winVersion)
 Copy-Item -LiteralPath $rawTpl -Destination $brandedTpl -Force
 & $rcedit $brandedTpl `
     --set-icon $icoPath `
@@ -74,7 +78,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 4. Export AzurePeak.exe + AzurePeak.pck (temporarily inject local template path, always restore clean Git file!)
-Write-Host '[4/7] Exporting standalone Release build (AzurePeak.exe + AzurePeak.pck)...'
+Write-Host '[4/8] Exporting standalone Release build (AzurePeak.exe + AzurePeak.pck)...'
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 if (Test-Path $outExe) { Remove-Item -LiteralPath $outExe -Force }
@@ -95,15 +99,19 @@ try {
 }
 
 # 5. Write clean player docs & attribution notice
-Write-Host '[5/7] Writing player documentation & non-commercial attribution notice...'
+Write-Host '[5/8] Writing player documentation & non-commercial attribution notice...'
 $readmePublic = @"
 ============================================================
   AZURE PEAK — 蔚蓝山巅 · 第一章《遗忘都市》 (Release v$version)
 ============================================================
 
-【运行方式】
-解压后双击本目录下的 AzurePeak.exe 即可启动游戏（请保持 AzurePeak.exe 与 AzurePeak.pck 同目录）。
-无需安装任何引擎或运行库；玩家存档自动保存于：
+【运行与安装方式】
+• 安装版（AzurePeak-Setup-v$version.exe，推荐）：
+  支持自由选择安装路径，后续版本更新会自动记忆您的原安装路径原地覆盖并保留全部存档；
+  支持「游戏内一键在线更新」与 Windows「设置 -> 应用 / 开始菜单」一键彻底无残留卸载（绝不影响其他文件）。
+• 绿色便携版（AzurePeak-v$version-win64.zip）：
+  解压后双击 AzurePeak.exe 即可运行（请保持 AzurePeak.exe 与 AzurePeak.pck 同目录），同样支持游戏内一键原地热更新。
+• 玩家专属存档与着色器缓存位于：
   %APPDATA%\AzurePeak\azure_peak_save.json
 
 注：本项目为免费开源非商业同人软件，未购买商业代码签名证书。
@@ -143,24 +151,59 @@ $noticePath = Join-Path $releaseDir 'NOTICE.txt'
 [System.IO.File]::WriteAllText($readmePath, $readmePublic, (New-Object System.Text.UTF8Encoding($true)))
 [System.IO.File]::WriteAllText($noticePath, $noticeContent, (New-Object System.Text.UTF8Encoding($true)))
 
-# 6. Build clean public GitHub Releases archive BEFORE applying personal local self-signature!
-Write-Host ("[6/7] Packaging clean GitHub Releases archive -> dist\AzurePeak-v{0}-win64.zip..." -f $version)
+# 6. Build clean public GitHub Releases artifacts (Portable ZIP + Standard Windows Installer & Clean Uninstaller) BEFORE local self-signing!
+Write-Host ("[6/8] Packaging Portable ZIP -> dist\AzurePeak-v{0}-win64.zip..." -f $version)
 $zipPath = Join-Path $distDir ("AzurePeak-v{0}-win64.zip" -f $version)
 if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-$stageDir = Join-Path $distDir "_stage_v$version"
-if (Test-Path $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-Copy-Item -LiteralPath $outExe, $outPck, $readmePath, $noticePath -Destination $stageDir
-[System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-Remove-Item -LiteralPath $stageDir -Recurse -Force
-
+$stageZip = Join-Path $distDir "_stage_zip_v$version"
+if (Test-Path $stageZip) { Remove-Item -LiteralPath $stageZip -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stageZip | Out-Null
+Copy-Item -LiteralPath $outExe, $outPck, $readmePath, $noticePath -Destination $stageZip
+[System.IO.Compression.ZipFile]::CreateFromDirectory($stageZip, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+Remove-Item -LiteralPath $stageZip -Recurse -Force
 $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
-$shaFile = Join-Path $distDir ("SHA256SUMS-v{0}.txt" -f $version)
-[System.IO.File]::WriteAllText($shaFile, ("{0}  AzurePeak-v{1}-win64.zip`n" -f $zipHash, $version), (New-Object System.Text.UTF8Encoding($false)))
 
-# 7. Sign local copy in AzurePeak_Release\ with personal Authenticode certificate (Azure Peak Studio)
+$setupPath = Join-Path $distDir ("AzurePeak-Setup-v{0}.exe" -f $version)
+$setupHash = $null
+if ((Test-Path $isccExe) -and (Test-Path $issPath)) {
+    Write-Host ("[7/8] Compiling Windows Installer + Clean Uninstaller -> dist\AzurePeak-Setup-v{0}.exe..." -f $version)
+    if (Test-Path $setupPath) { Remove-Item -LiteralPath $setupPath -Force }
+    $stageInst = Join-Path $distDir "_stage_inst_v$version"
+    if (Test-Path $stageInst) { Remove-Item -LiteralPath $stageInst -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $stageInst | Out-Null
+    Copy-Item -LiteralPath $outExe, $outPck, $readmePath, $noticePath -Destination $stageInst
+    [System.IO.File]::WriteAllText((Join-Path $stageInst '.azurepeak_installed'), "installed=1`nversion=$version`n", (New-Object System.Text.UTF8Encoding($false)))
+
+    & $isccExe /Q `
+        "/DAppVersion=$version" `
+        "/DSourceDir=$stageInst" `
+        "/DOutputDir=$distDir" `
+        "/DIconPath=$icoPath" `
+        $issPath
+    $isccCode = $LASTEXITCODE
+    Remove-Item -LiteralPath $stageInst -Recurse -Force
+    if ($isccCode -ne 0 -or -not (Test-Path $setupPath)) {
+        throw "Inno Setup compilation failed (exit code $isccCode)"
+    }
+    $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLower()
+} else {
+    Write-Host '[7/8] Inno Setup (ISCC.exe) not found; skipping Setup installer build.'
+}
+
+$shaLines = New-Object System.Collections.Generic.List[string]
+if ($setupHash) {
+    $shaLines.Add(("{0}  AzurePeak-Setup-v{1}.exe" -f $setupHash, $version))
+}
+$shaLines.Add(("{0}  AzurePeak-v{1}-win64.zip" -f $zipHash, $version))
+$shaText = ($shaLines -join "`n") + "`n"
+$shaFileVer = Join-Path $distDir ("SHA256SUMS-v{0}.txt" -f $version)
+$shaFileStd = Join-Path $distDir 'SHA256SUMS.txt'
+[System.IO.File]::WriteAllText($shaFileVer, $shaText, (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText($shaFileStd, $shaText, (New-Object System.Text.UTF8Encoding($false)))
+
+# 8. Sign local copy in AzurePeak_Release\ with personal Authenticode certificate (Azure Peak Studio)
 if (-not $SkipLocalSign) {
-    Write-Host '[7/7] Signing local AzurePeak.exe with SHA-256 Authenticode certificate (Azure Peak Studio)...'
+    Write-Host '[8/8] Signing local AzurePeak.exe with SHA-256 Authenticode certificate (Azure Peak Studio)...'
     New-Item -ItemType Directory -Force -Path $certDir | Out-Null
     $pfxPwd = 'AzurePeakLocalSign2026!'
     if (-not (Test-Path $pfxPath)) {
@@ -212,7 +255,7 @@ pause
 "@
     [System.IO.File]::WriteAllText((Join-Path $releaseDir '可选_信任本机发行商证书.bat'), $trustBat, (New-Object System.Text.UTF8Encoding($false)))
 } else {
-    Write-Host '[7/7] Skipping local self-signing (-SkipLocalSign).'
+    Write-Host '[8/8] Skipping local self-signing (-SkipLocalSign).'
 }
 
 $exeInfo = Get-Item $outExe
@@ -222,6 +265,11 @@ Write-Host '========================================================'
 Write-Host ("  RELEASE v{0} COMPLETE!" -f $version)
 Write-Host ("  Local EXE  : {0} ({1:N2} MB)" -f $exeInfo.FullName, ($exeInfo.Length / 1MB))
 Write-Host ("  Local PCK  : {0} ({1:N2} MB)" -f $pckInfo.FullName, ($pckInfo.Length / 1MB))
+if ($setupHash -and (Test-Path $setupPath)) {
+    $setupInfo = Get-Item $setupPath
+    Write-Host ("  Setup EXE  : {0} ({1:N2} MB)" -f $setupInfo.FullName, ($setupInfo.Length / 1MB))
+    Write-Host ("  Setup SHA  : {0}" -f $setupHash)
+}
 Write-Host ("  GitHub ZIP : {0} ({1:N2} MB)" -f $zipInfo.FullName, ($zipInfo.Length / 1MB))
-Write-Host ("  SHA-256    : {0}" -f $zipHash)
+Write-Host ("  ZIP SHA    : {0}" -f $zipHash)
 Write-Host '========================================================'

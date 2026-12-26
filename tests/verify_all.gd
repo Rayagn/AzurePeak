@@ -504,6 +504,43 @@ func _process(_delta: float) -> bool:
 		semver_ok and mig_ok,
 		"ver=%s saveV=%d" % [UpdCls.get_current_version(), int(mig["save_version"])])
 
+	# 30. 安装版/绿色版更新包自动分流 + SHA-256 完整性校验 + 回滚脚本 + 更新弹窗渲染
+	var mock_payload := {
+		"tag_name": "v9.9.9",
+		"name": "Azure Peak v9.9.9",
+		"body": "- 新增测试特性\n- 修复已知问题",
+		"html_url": "https://example.invalid/releases/tag/v9.9.9",
+		"assets": [
+			{"name": "AzurePeak-Setup-v9.9.9.exe", "browser_download_url": "https://example.invalid/setup.exe", "size": 45000000},
+			{"name": "AzurePeak-v9.9.9-win64.zip", "browser_download_url": "https://example.invalid/portable.zip", "size": 48000000},
+			{"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/SHA256SUMS.txt", "size": 256}
+		]
+	}
+	var p_inst: Dictionary = UpdCls.parse_release_payload(mock_payload, true)
+	var p_zip: Dictionary = UpdCls.parse_release_payload(mock_payload, false)
+	var pick_ok: bool = (
+		String(p_inst["status"]) == "update_available"
+		and bool(p_inst["is_installer"]) == true
+		and String(p_inst["download_name"]) == "AzurePeak-Setup-v9.9.9.exe"
+		and bool(p_zip["is_installer"]) == false
+		and String(p_zip["download_name"]) == "AzurePeak-v9.9.9-win64.zip"
+		and String(p_inst["sha256_url"]).ends_with("SHA256SUMS.txt")
+	)
+	var sha_probe_path := ProjectSettings.globalize_path("res://VERSION")
+	var computed_sha: String = UpdCls.compute_file_sha256(sha_probe_path)
+	var mock_sums := "%s  AzurePeak-Setup-v9.9.9.exe\n%s  AzurePeak-v9.9.9-win64.zip\n" % [computed_sha, "0".repeat(64)]
+	var sha_ok: bool = computed_sha.length() == 64 and UpdCls.parse_sha256_for_file(mock_sums, "AzurePeak-Setup-v9.9.9.exe") == computed_sha
+	var ps_script: String = UpdCls.build_portable_updater_script(12345, "C:\\tmp\\a.zip", "C:\\Games\\AzurePeak", "C:\\tmp\\upd")
+	var script_ok: bool = ps_script.contains("_azurepeak_update_backup") and ps_script.contains("'AzurePeak.exe', 'AzurePeak.pck'") and ps_script.contains("catch {")
+	g.ui.open_update_modal(p_inst)
+	g.ui.update_download_progress(5242880, 10485760)
+	var modal_opened: bool = g.ui.update_overlay.visible and absf(g.ui._upd_progress.value - 50.0) < 0.5
+	g.ui.close_update_modal(true)
+	var modal_closed: bool = not g.ui.update_overlay.visible
+	_assert("Auto-updater asset routing, SHA-256 verification, rollback script & update modal UI",
+		pick_ok and sha_ok and script_ok and modal_opened and modal_closed,
+		"pick=%s sha=%s script=%s ui=%s/%s" % [pick_ok, sha_ok, script_ok, modal_opened, modal_closed])
+
 	# 清理测试产生的存档，保持干净状态
 	if FileAccess.file_exists("user://azure_peak_save.json"):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://azure_peak_save.json"))

@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   verify:
-    name: Headless Physics & Regression Tests (29 tests)
+    name: Headless Physics & Regression Tests (30 tests)
     runs-on: ubuntu-latest
     env:
       GODOT_VERSION: 4.8-stable
@@ -71,7 +71,7 @@ jobs:
           Expand-Archive "$tools\tpl.zip" -DestinationPath "$tools\tpl_extract" -Force
           Copy-Item "$tools\tpl_extract\templates\windows_release_x86_64.exe" "$tools\windows_release_x86_64.exe" -Force
 
-      - name: Stamp icon & version metadata, export Windows x64 Release & zip
+      - name: Stamp icon & version metadata, export Windows x64 Release, Portable ZIP & Inno Setup Installer
         shell: pwsh
         run: |
           $tools = "$env:RUNNER_TEMP\godot"
@@ -97,19 +97,39 @@ jobs:
           $pre = $pre -replace 'custom_template/release="[^"]*"', "custom_template/release=`"$tplSlash`""
           Set-Content "export_presets.cfg" $pre -NoNewline
 
-          $outDir = "dist_stage"
+          $outDir = (Resolve-Path ".").Path + "\dist_stage"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           & $godot --headless --path . --export-release "Windows Desktop" "$outDir\AzurePeak.exe"
           if (-not (Test-Path "$outDir\AzurePeak.exe") -or -not (Test-Path "$outDir\AzurePeak.pck")) {
             throw "Export failed!"
           }
           Copy-Item "THIRD_PARTY_NOTICES.md" "$outDir\NOTICE.txt"
-          Copy-Item "README.md" "$outDir\README.txt"
+          Copy-Item "README.md" "$outDir\使用说明.txt"
 
+          # 1. Portable ZIP (no .azurepeak_installed marker)
           $zipName = "AzurePeak-v$ver-win64.zip"
           Compress-Archive -Path "$outDir\*" -DestinationPath $zipName -CompressionLevel Optimal
-          $hash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLower()
-          Set-Content "SHA256SUMS.txt" "$hash  $zipName"
+          $zipHash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLower()
+
+          # 2. Standard Windows Installer + Surgical Clean Uninstaller (with .azurepeak_installed marker)
+          Set-Content "$outDir\.azurepeak_installed" "installed=1`nversion=$ver" -NoNewline
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          $repoRoot = (Resolve-Path ".").Path
+          & $iscc /Q "/DAppVersion=$ver" "/DSourceDir=$outDir" "/DOutputDir=$repoRoot" "/DIconPath=$repoRoot\assets\branding\app_icon.ico" "$repoRoot\installer\AzurePeak.iss"
+          $setupName = "AzurePeak-Setup-v$ver.exe"
+          if (-not (Test-Path $setupName)) {
+            throw "Inno Setup failed to produce $setupName"
+          }
+          $setupHash = (Get-FileHash $setupName -Algorithm SHA256).Hash.ToLower()
+
+          Set-Content "SHA256SUMS.txt" "$setupHash  $setupName`n$zipHash  $zipName`n" -NoNewline
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -117,5 +137,6 @@ jobs:
           name: "Azure Peak ${{ steps.ver.outputs.tag }}"
           generate_release_notes: true
           files: |
+            AzurePeak-Setup-v${{ steps.ver.outputs.version }}.exe
             AzurePeak-v${{ steps.ver.outputs.version }}-win64.zip
             SHA256SUMS.txt

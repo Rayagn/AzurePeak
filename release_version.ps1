@@ -74,7 +74,7 @@ if ($clTxt -notmatch ("## \[" + [regex]::Escape($newVer) + "\]")) {
     [System.IO.File]::WriteAllText($chlogFile, $clTxt, $utf8NoBom)
 }
 
-# 5. Build Release & run 29-test gate
+# 5. Build Release & run 30-test gate
 if (-not $SkipBuild) {
     & (Join-Path $devDir 'build_release.ps1')
     if ($LASTEXITCODE -ne 0) {

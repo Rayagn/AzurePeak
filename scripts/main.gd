@@ -165,6 +165,10 @@ func _ready() -> void:
 	updater = UpdateCheckerCls.new()
 	add_child(updater)
 	updater.check_finished.connect(_on_update_check_finished)
+	updater.download_progress.connect(_on_update_download_progress)
+	updater.download_status.connect(_on_update_download_status)
+	updater.download_ready.connect(_on_update_download_ready)
+	updater.download_failed.connect(_on_update_download_failed)
 
 	load_room(0, false)
 	_update_title_stats()
@@ -1444,15 +1448,52 @@ func check_for_updates() -> void:
 	if updater == null:
 		return
 	if ui:
-		ui.set_update_status("checking", "正在检查新版本...", "")
+		ui.set_update_status("checking", "正在检查 GitHub 新版本...", {})
 	updater.check_github_release(C.GITHUB_REPO)
 
-func _on_update_check_finished(status: String, latest_ver: String, release_url: String, notes: String) -> void:
+func start_update_download(info: Dictionary) -> void:
+	if updater == null:
+		return
+	updater.start_download_update(info)
+
+func cancel_update_download() -> void:
+	if updater:
+		updater.cancel_download()
+
+func _on_update_check_finished(info: Dictionary) -> void:
+	if ui == null:
+		return
+	var st := String(info.get("status", "error"))
+	if st == "update_available":
+		ui.set_update_status("available", "发现新版本 %s · 点击查看更新" % String(info.get("latest_version", "")), info)
+		ui.open_update_modal(info)
+	else:
+		ui.set_update_status(st, String(info.get("message", "")), info)
+
+func _on_update_download_progress(downloaded: int, total: int) -> void:
 	if ui:
-		if status == "update_available":
-			ui.set_update_status("available", "发现新版本 %s · 点击前往下载 ↗" % latest_ver, release_url)
-		else:
-			ui.set_update_status(status, notes, release_url)
+		ui.update_download_progress(downloaded, total)
+
+func _on_update_download_status(_stage: String, message: String) -> void:
+	if ui:
+		ui.set_update_modal_status(message, false)
+
+func _on_update_download_ready(file_path: String, is_installer: bool) -> void:
+	_persist_save()
+	var ok: bool = updater.apply_downloaded_update(file_path, is_installer)
+	if ok:
+		if ui:
+			ui.set_update_modal_status("已启动原地更新，游戏将自动关闭并重启至新版本...", false)
+		var tw := create_tween()
+		tw.tween_interval(0.35)
+		tw.tween_callback(func(): get_tree().quit())
+	else:
+		if ui:
+			ui.set_update_modal_status("无法启动更新程序，请尝试点击「浏览器打开下载页」。", true)
+
+func _on_update_download_failed(reason: String) -> void:
+	if ui:
+		ui.set_update_modal_status(reason, true)
 
 func _load_save() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):

@@ -4,7 +4,7 @@
 > 本项目为个人非商业同人学习与娱乐作品，与 *Celeste* 官方开发团队（Maddy Makes Games / Extremely OK Games）无关，未获其官方认可或背书。  
 > 本仓库代码采用 [MIT License](./LICENSE)；`assets/celeste64/`、`assets/models3d/` 及衍生音频素材版权归 **Maddy Makes Games, Inc.** 及原作者所有，依官方 `EXOK/Celeste64` 许可条款仅限非商业同人用途（详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）。
 
-一款基于 **Godot 4.8** 开发的《蔚蓝 (Celeste)》第一章《遗忘都市》风格精准平台跳跃游戏：拥有 **实时 3D 旋转雪山标题界面**、**`320×180` 无损整数像素渲染管线**、**1:1 标定的原版物理与进阶身法**、**4 套自定义 GPU 着色器**、**46 条 48kHz 原声音效** 与 **29 项自动化物理回归测试**。
+一款基于 **Godot 4.8** 开发的《蔚蓝 (Celeste)》第一章《遗忘都市》风格精准平台跳跃游戏：拥有 **实时 3D 旋转雪山标题界面**、**`320×180` 无损整数像素渲染管线**、**1:1 标定的原版物理与进阶身法**、**4 套自定义 GPU 着色器**、**46 条 48kHz 原声音效**、**标准 Windows 安装/无残留卸载与游戏内一键自动更新体系**，以及 **30 项自动化回归测试**。
 
 ---
 
@@ -34,9 +34,17 @@
 
 ---
 
-## 快速运行与下载 / Download & Play
+## 快速下载、安装与无残留卸载 / Download, Auto-Update & Clean Uninstall
 
-- **直接游玩（玩家推荐）**：前往右侧 **Releases** 下载最新的 `AzurePeak-vX.Y.Z-win64.zip`，解压后双击 `AzurePeak.exe` 即可运行（支持键盘与 Xbox/PS 手柄震动，存档保存在 `%APPDATA%\AzurePeak\`）。
+前往右侧 **Releases** 下载任一发行形态（附带统一 `SHA256SUMS.txt` 哈希清单）：
+
+- **标准安装版（推荐）— `AzurePeak-Setup-vX.Y.Z.exe`**：
+  - 安装时可自由选择任意路径（默认免 UAC 单用户安装，无需管理员弹窗）。
+  - **路径记忆原地更新**：后续版本在游戏内点击「检查更新 → 立即下载并原地更新」（或直接运行新版安装包），会自动沿用您上次选定的安装目录原地平滑覆盖，**完整保留 `%APPDATA%\AzurePeak\` 下的草莓与速通存档**，并自动重启新版。
+  - **一键彻底无残留卸载**：支持通过 Windows「设置 → 应用」或「开始菜单 → 卸载 Azure Peak」一键卸载。卸载器**严格只删除本软件自身登记的程序文件、快捷方式、卸载注册表项与专属 `%TEMP%\AzurePeakUpdate` 缓存**；若安装目录已空则自动清理目录，若目录中混有您的其他个人文件则**100% 安全保留绝不误删**；卸载末尾提供一键确认框，选择「是」即可连同 `%APPDATA%\AzurePeak\` 存档与着色器缓存一口气彻底清干净，实现真正的**零残留且不影响任何其他软件**。
+- **绿色便携版 — `AzurePeak-vX.Y.Z-win64.zip`**：
+  - 解压后双击 `AzurePeak.exe` 即可运行（请保持 `AzurePeak.exe` 与 `AzurePeak.pck` 同目录）。
+  - 同样支持游戏内一键下载、强制 `SHA-256` 校验与带失败自动回滚的原地热替换升级。
 - **源码调试（开发者）**：使用 **Godot 4.8** 打开根目录下的 `project.godot`，按 `F5` 即可运行；或运行无头自动化验证：
   ```bash
   godot --headless --path . --script res://tests/verify_all.gd
@@ -69,9 +77,9 @@
      .\release_version.ps1 -Bump patch -Notes "修复关卡细节与手感微调" -CommitAndTag
      # 或新功能升级 minor (1.0.0 -> 1.1.0) / 大版本升级 major (1.0.0 -> 2.0.0)
      ```
-   - 脚本会自动同步更新 `VERSION`、`project.godot`、`export_presets.cfg`、`CHANGELOG.md`，执行全部 29 项物理回归测试，生成本机已签名版 (`../AzurePeak_Release/`) 与纯净上传包 (`../AzurePeak_Release/dist/AzurePeak-vX.Y.Z-win64.zip`)，并自动创建 Git 提交与版本标签 `vX.Y.Z`。
+   - 脚本会自动同步更新 `VERSION`、`project.godot`、`export_presets.cfg`、`CHANGELOG.md`，执行全部 30 项回归测试，生成本机已签名版 (`../AzurePeak_Release/`) 与纯净上传成品（`../AzurePeak_Release/dist/AzurePeak-Setup-vX.Y.Z.exe` 安装包、`AzurePeak-vX.Y.Z-win64.zip` 绿色包及联合 `SHA256SUMS.txt`），并自动创建 Git 提交与版本标签 `vX.Y.Z`。
 3. **推送标签自动触发 GitHub Actions 云端发版**：
    ```bash
    git push origin main --tags
    ```
-   GitHub Actions（[.github/workflows/release.yml](./.github/workflows/release.yml)）会自动运行 29 项测试、构建 Windows x64 发行包并发布至 **GitHub Releases**，已安装旧版本的玩家点击游戏内「检查更新」即可收到新版本提示。
+   GitHub Actions（[.github/workflows/release.yml](./.github/workflows/release.yml)）会自动运行 30 项测试、同时编译 Windows 标准安装/卸载程序与绿色便携包并发布至 **GitHub Releases**，已安装旧版本的玩家点击游戏内「检查更新」即可弹出更新日志卡片并一键校验下载、原地覆盖升级。
