@@ -559,8 +559,9 @@ func _process(_delta: float) -> bool:
 		title_stinger_only and intro_bgm_silent and post_intro_scheduled and bgm_resumed,
 		"titleSolo=%s introQuiet=%s postFade=%s resumed=%s" % [title_stinger_only, intro_bgm_silent, post_intro_scheduled, bgm_resumed])
 
-	# 32. 纯键盘/手柄沉浸式菜单导航 + 3D 选关镜头联动 + 原版风格选项设置（零鼠标全程贯通！）
+	# 32. 纯键盘/手柄沉浸式菜单导航 + 3D 选关镜头联动 + 原版风格选项设置 + 主菜单高度不溢出 720p！
 	g.back_to_title()
+	var menu_h_ok: bool = g.ui._title_menu_panel.get_combined_minimum_size().y <= 630.0
 	g.ui._title_idx = 0
 	g.ui.menu_navigate("down") # 选中「选择房间」
 	g.ui.menu_navigate("confirm") # 打开选关界面
@@ -580,9 +581,9 @@ func _process(_delta: float) -> bool:
 	var shake_off_ok: bool = g.screen_shake_scale <= 0.01 and g.shake_timer <= 0.0
 	g.ui.menu_navigate("right") # 0.0 -> 1.0
 	g.ui.close_options(true)
-	_assert("Pure keyboard/gamepad Celeste menus, 3D room-select orbit & Options Screen Shake",
-		room_open_ok and room_nav_ok and shake_off_ok and absf(g.screen_shake_scale - 1.0) < 0.05,
-		"open=%s nav=%s shakeOff=%s" % [room_open_ok, room_nav_ok, shake_off_ok])
+	_assert("Pure keyboard/gamepad Celeste menus (fits 720p), 3D room-select orbit & Options Screen Shake",
+		menu_h_ok and room_open_ok and room_nav_ok and shake_off_ok and absf(g.screen_shake_scale - 1.0) < 0.05,
+		"menuH=%.0f open=%s nav=%s shakeOff=%s" % [g.ui._title_menu_panel.get_combined_minimum_size().y, room_open_ok, room_nav_ok, shake_off_ok])
 
 	# 33. Windows 无边框全屏 + 切微信/失焦零 GPU 占用系统保护（严禁独占全屏、失焦冻结双视口并自动暂停！）
 	g.start_chapter(1, false)

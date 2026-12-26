@@ -238,9 +238,10 @@ func _apply_menu_item_visual(b: Button, selected: bool, base_text: String, anima
 		var tw := create_tween()
 		tw.tween_property(b, "position:x", target_x, 0.13).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 
-func _make_footer_hint(text: String) -> Label:
+func _make_footer_hint(text: String, min_w: float = 320.0) -> Label:
 	var l := Label.new()
 	l.text = text
+	l.custom_minimum_size = Vector2(min_w, 0)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(l, 11, Color("#88b4dc"))
@@ -398,6 +399,7 @@ func _build_dialog_box() -> void:
 	vb.add_child(dialog_speaker)
 
 	dialog_text = Label.new()
+	dialog_text.custom_minimum_size = Vector2(610, 0)
 	dialog_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	dialog_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_style_label(dialog_text, 16, Color("#edf5ff"))
@@ -913,12 +915,13 @@ func _build_title_screen() -> void:
 	_style_label(_title_press_lbl, 16, Color("#edf8ff"))
 	pill.add_child(_title_press_lbl)
 
-	# 2. 侧滑玻璃感主菜单（纯键盘/手柄导航，彻底脱离鼠标！）
+	# 2. 侧滑玻璃感主菜单（纯键盘/手柄导航，彻底脱离鼠标！固定宽度与精确折行宽度，绝不撑出 720p 画面底边！）
 	_title_menu_panel = PanelContainer.new()
 	_title_menu_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_title_menu_panel.add_theme_stylebox_override("panel", _make_box(Color(0.042, 0.064, 0.132, 0.80), Color(0.48, 0.84, 1.0, 0.38), 2, 12, 28, 22))
-	_title_menu_panel.position = Vector2(-460, 76)
-	_title_menu_panel.custom_minimum_size = Vector2(424, 568)
+	_title_menu_panel.add_theme_stylebox_override("panel", _make_box(Color(0.042, 0.064, 0.132, 0.80), Color(0.48, 0.84, 1.0, 0.38), 2, 12, 26, 20))
+	_title_menu_panel.position = Vector2(-460, 62)
+	_title_menu_panel.custom_minimum_size = Vector2(424, 588)
+	_title_menu_panel.size = Vector2(424, 588)
 	_title_menu_panel.visible = false
 	title_overlay.add_child(_title_menu_panel)
 
@@ -968,23 +971,27 @@ func _build_title_screen() -> void:
 	var sp2 := Control.new(); sp2.size_flags_vertical = Control.SIZE_EXPAND_FILL; vb.add_child(sp2)
 
 	lbl_title_stats = Label.new()
+	lbl_title_stats.custom_minimum_size = Vector2(368, 0)
 	lbl_title_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(lbl_title_stats, 13, Color("#ffd166"))
 	vb.add_child(lbl_title_stats)
 
 	_lbl_update_status = Label.new()
+	_lbl_update_status.custom_minimum_size = Vector2(368, 0)
 	_lbl_update_status.text = "版本 v%s · 可在「选项设置」中检查更新" % app_ver
 	_lbl_update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(_lbl_update_status, 11, Color("#7cd8ff"))
 	vb.add_child(_lbl_update_status)
 
 	var nav_hint := Label.new()
+	nav_hint.custom_minimum_size = Vector2(368, 0)
 	nav_hint.text = "↑↓ / WS 选择   ·   C / 空格 / 回车 确认   ·   F11 切换窗口"
 	nav_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(nav_hint, 11, Color("#9bb6d6"))
 	vb.add_child(nav_hint)
 
 	var disc := Label.new()
+	disc.custom_minimum_size = Vector2(368, 0)
 	disc.text = "原创代码遵循 MITNC-1.1 协议 · 非官方同人作品，与 Celeste 官方团队无关，附带 Celeste 64 素材版权归 Maddy Makes Games, Inc. 所有，仅限非商业用途。"
 	disc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(disc, 10, Color(0.62, 0.72, 0.85, 0.78))
@@ -1115,7 +1122,7 @@ func enter_title_main_menu(from_gameplay: bool = false) -> void:
 		tw_out.chain().tween_callback(func(): _title_prompt_box.visible = false)
 
 	_title_menu_panel.visible = true
-	_title_menu_panel.position = Vector2(-440, 76)
+	_title_menu_panel.position = Vector2(-440, 62)
 	_title_menu_panel.modulate.a = 0.0
 	_refresh_title_selection(false)
 	var tw_in := create_tween().set_parallel(true)
@@ -1364,6 +1371,7 @@ func _build_controls_modal() -> void:
 	_style_label(title, 22, Color.WHITE); vb.add_child(title)
 
 	var body := Label.new()
+	body.custom_minimum_size = Vector2(660, 0)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.text = """【纯键盘 / 手柄操作（支持原生手柄震动）】
 • 方向键 / WASD / 左摇杆：移动与 8 向瞄准     • C / J / 空格 / 手柄 A：跳跃、蹬墙跳与确认
@@ -1565,6 +1573,7 @@ func _build_update_modal() -> void:
 	vb.add_child(_upd_title_lbl)
 
 	_upd_mode_lbl = Label.new()
+	_upd_mode_lbl.custom_minimum_size = Vector2(520, 0)
 	_upd_mode_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_upd_mode_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(_upd_mode_lbl, 12, Color("#7cd8ff"))
@@ -1589,6 +1598,7 @@ func _build_update_modal() -> void:
 	vb.add_child(_upd_progress)
 
 	_upd_status_lbl = Label.new()
+	_upd_status_lbl.custom_minimum_size = Vector2(520, 0)
 	_upd_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_upd_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_label(_upd_status_lbl, 12, Color("#5cffbf"))

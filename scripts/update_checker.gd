@@ -20,6 +20,8 @@ var _sha_http: HTTPRequest = null
 var _dl_http: HTTPRequest = null
 var _busy_check: bool = false
 var _busy_dl: bool = false
+var _check_repo_slug: String = ""
+var _check_using_manifest: bool = true
 
 var _active_release: Dictionary = {}
 var _expected_sha256: String = ""
@@ -195,7 +197,22 @@ func check_github_release(repo_slug: String) -> void:
 	if _busy_check:
 		return
 	_busy_check = true
-	var url := "https://api.github.com/repos/%s/releases/latest" % slug
+	_check_repo_slug = slug
+	_check_using_manifest = true
+	# Clash Verge 同款零限流策略：优先拉取 Releases 静态 latest.json（绝不触发 api.github.com 共享 IP 403 限流！）
+	var manifest_url := "https://github.com/%s/releases/latest/download/latest.json" % slug
+	var headers := PackedStringArray([
+		"User-Agent: AzurePeak-Updater/" + get_current_version(),
+		"Accept: application/json"
+	])
+	var err := _api_http.request(manifest_url, headers, HTTPClient.METHOD_GET)
+	if err != OK:
+		_busy_check = false
+		check_finished.emit({"status": "error", "message": "网络请求初始化失败"})
+
+func _fallback_check_api() -> void:
+	_check_using_manifest = false
+	var url := "https://api.github.com/repos/%s/releases/latest" % _check_repo_slug
 	var headers := PackedStringArray([
 		"User-Agent: AzurePeak-Updater/" + get_current_version(),
 		"Accept: application/vnd.github+json"
@@ -203,13 +220,19 @@ func check_github_release(repo_slug: String) -> void:
 	var err := _api_http.request(url, headers, HTTPClient.METHOD_GET)
 	if err != OK:
 		_busy_check = false
-		check_finished.emit({"status": "error", "message": "网络请求初始化失败"})
+		check_finished.emit({"status": "error", "message": "无法连接 GitHub Releases"})
 
 func _on_api_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
-	_busy_check = false
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
-		check_finished.emit({"status": "error", "message": "无法连接 GitHub Releases (HTTP %d)" % response_code})
+		if _check_using_manifest:
+			# 若目标版本尚未附带 latest.json，自动平滑回退到 GitHub Releases API
+			_fallback_check_api()
+			return
+		_busy_check = false
+		var hint := "（当前网络 IP 触发 GitHub API 限流，请稍后再试或直接访问 Releases 页面）" if response_code == 403 else ""
+		check_finished.emit({"status": "error", "message": "无法连接 GitHub Releases (HTTP %d)%s" % [response_code, hint]})
 		return
+	_busy_check = false
 	var parsed = JSON.parse_string(body.get_string_from_utf8())
 	if not (parsed is Dictionary):
 		check_finished.emit({"status": "error", "message": "版本数据解析失败"})

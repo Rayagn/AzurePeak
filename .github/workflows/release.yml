@@ -185,6 +185,36 @@ jobs:
           $notesLines.Add($fence)
           [System.IO.File]::WriteAllText((Join-Path $repoRoot 'release_notes.md'), ($notesLines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
+          # 4. Generate Clash Verge-style static latest.json manifest (100% immune to api.github.com 403 rate limits!)
+          $repoFull = "${{ github.repository }}"
+          $tagName  = "${{ steps.ver.outputs.tag }}"
+          $dlBase   = "https://github.com/$repoFull/releases/download/$tagName"
+          $manifest = [ordered]@{
+            tag_name = $tagName
+            name     = "Azure Peak $tagName"
+            body     = $clSection
+            html_url = "https://github.com/$repoFull/releases/tag/$tagName"
+            assets   = @(
+              [ordered]@{
+                name                 = $setupName
+                browser_download_url = "$dlBase/$setupName"
+                size                 = (Get-Item $setupName).Length
+              },
+              [ordered]@{
+                name                 = $zipName
+                browser_download_url = "$dlBase/$zipName"
+                size                 = (Get-Item $zipName).Length
+              },
+              [ordered]@{
+                name                 = "SHA256SUMS.txt"
+                browser_download_url = "$dlBase/SHA256SUMS.txt"
+                size                 = (Get-Item "SHA256SUMS.txt").Length
+              }
+            )
+          }
+          $manifestJson = $manifest | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText((Join-Path $repoRoot 'latest.json'), $manifestJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -197,3 +227,4 @@ jobs:
             AzurePeak-Setup-v${{ steps.ver.outputs.version }}.exe
             AzurePeak-v${{ steps.ver.outputs.version }}-win64.zip
             SHA256SUMS.txt
+            latest.json

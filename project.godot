@@ -6,7 +6,7 @@ config_version=5
 [application]
 
 config/name="Azure Peak · 蔚蓝山巅"
-config/version="1.1.0"
+config/version="1.1.1"
 config/description="第一章《遗忘都市》像素精准平台跳跃游戏（非官方同人作品）"
 run/main_scene="res://scenes/main.tscn"
 config/use_custom_user_dir=true

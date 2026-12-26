@@ -3,6 +3,12 @@
 All notable changes to **Azure Peak (蔚蓝山巅)** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [1.1.1] - 2026-12-27
+
+### Fixed
+- **修复 720p/1080p/2K 主菜单玻璃面板纵向溢出裁切**：为 `scripts/ui_manager.gd` 中所有启用 `AUTOWRAP_WORD_SMART` 自动折行的标签补齐精确最小宽度约束，并将标题主菜单玻璃卡片高度锁定在 `588px`（`y=62..650`，远低于 `720px` 底边），彻底解决旧版菜单底部统计栏、版本号与更新提示被挤出屏幕下沿的问题；同时在自动化测试 #32 中新增 `menuH <= 630` 布局回归门禁。
+- **接入 Clash Verge 同款静态 `latest.json` 零限流在线更新通道**：GitHub Actions 每次发版同步产出并托管静态 `latest.json` 版本清单；游戏内「选项设置 → 检查在线更新」优先直拉 `releases/latest/download/latest.json`（彻底规避共享/NAT IP 访问 `api.github.com` 触发 `HTTP 403 API rate limit exceeded` 限流报错），仅在极旧版本缺失清单时平滑回退至 API 并给出清晰提示。
+
 ## [1.1.0] - 2026-12-27
 
 ### Added

@@ -15,13 +15,13 @@
 
 > **[⬇️ 前往最新版发布页 (Latest Release)](https://github.com/Rayagn/AzurePeak/releases/latest)** · **[📦 所有历史版本 (All Releases)](https://github.com/Rayagn/AzurePeak/releases)** · **[📝 更新日志 (CHANGELOG)](./CHANGELOG.md)**
 
-### 当前最新版本：`v1.1.0`（Windows x64）
+### 当前最新版本：`v1.1.1`（Windows x64）
 
 | 版本形态 | 下载链接 | 说明 |
 | :--- | :--- | :--- |
-| **标准安装版（推荐）** | [AzurePeak-Setup-v1.1.0.exe](https://github.com/Rayagn/AzurePeak/releases/download/v1.1.0/AzurePeak-Setup-v1.1.0.exe) | 自由选择安装路径，支持游戏内手动一键检查更新（自动沿用原路径并保留存档）及 Windows「设置 → 应用」一键零残留卸载 |
-| **绿色便携版** | [AzurePeak-v1.1.0-win64.zip](https://github.com/Rayagn/AzurePeak/releases/download/v1.1.0/AzurePeak-v1.1.0-win64.zip) | 解压后双击 `AzurePeak.exe` 即玩（保持 `.exe` 与 `.pck` 同目录），同样支持游戏内 SHA-256 校验与失败自动回滚热更新 |
-| **校验清单** | [SHA256SUMS.txt](https://github.com/Rayagn/AzurePeak/releases/download/v1.1.0/SHA256SUMS.txt) | 安装包与绿色包的官方 SHA-256 完整性哈希 |
+| **标准安装版（推荐）** | [AzurePeak-Setup-v1.1.1.exe](https://github.com/Rayagn/AzurePeak/releases/download/v1.1.1/AzurePeak-Setup-v1.1.1.exe) | 自由选择安装路径，支持游戏内手动一键检查更新（自动沿用原路径并保留存档）及 Windows「设置 → 应用」一键零残留卸载 |
+| **绿色便携版** | [AzurePeak-v1.1.1-win64.zip](https://github.com/Rayagn/AzurePeak/releases/download/v1.1.1/AzurePeak-v1.1.1-win64.zip) | 解压后双击 `AzurePeak.exe` 即玩（保持 `.exe` 与 `.pck` 同目录），同样支持游戏内 SHA-256 校验与失败自动回滚热更新 |
+| **校验清单** | [SHA256SUMS.txt](https://github.com/Rayagn/AzurePeak/releases/download/v1.1.1/SHA256SUMS.txt) | 安装包与绿色包的官方 SHA-256 完整性哈希 |
 
 - **存档与更新**：玩家存档独立保存在 `%APPDATA%\AzurePeak\`，版本升级绝不丢档；需要更新时进入「选项设置 → 检查在线更新」即可自动下载并完成 SHA-256 验签与原地更新（零后台弹窗打扰）。
 - **纯净卸载**：卸载器严格只删除本软件自身文件、快捷方式、卸载注册表项与 `%TEMP%\AzurePeakUpdate` 缓存，绝不误删安装目录内的其他个人文件；卸载末尾可一键勾选同步清除 `%APPDATA%\AzurePeak\` 实现零残留卸载。
