@@ -1,0 +1,36 @@
+# GitHub Automated Release Notes Configuration (Clash Verge / SemVer Style)
+# Categorizes PRs & changes automatically on every GitHub Release.
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - duplicate
+      - invalid
+    authors:
+      - dependabot
+  categories:
+    - title: "🚀 新特性 / Features"
+      labels:
+        - feature
+        - enhancement
+        - feat
+    - title: "🐛 问题修复 / Bug Fixes"
+      labels:
+        - bug
+        - fix
+    - title: "🎨 画面、物理与体验优化 / Gameplay & Visual Polish"
+      labels:
+        - gameplay
+        - visual
+        - audio
+        - ui
+    - title: "📦 安装、更新与工程构建 / Packaging & CI"
+      labels:
+        - build
+        - ci
+        - installer
+        - documentation
+        - chore
+    - title: "✨ 其他变更 / Other Changes"
+      labels:
+        - "*"

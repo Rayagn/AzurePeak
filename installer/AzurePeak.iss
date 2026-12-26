@@ -11,6 +11,9 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
+#ifndef AppWinVersion
+  #define AppWinVersion AppVersion + ".0"
+#endif
 #ifndef SourceDir
   #define SourceDir "..\..\AzurePeak_Release\stage_installer"
 #endif
@@ -36,7 +39,7 @@ AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/Rayagn/AzurePeak
 AppSupportURL=https://github.com/Rayagn/AzurePeak/issues
 AppUpdatesURL=https://github.com/Rayagn/AzurePeak/releases
-VersionInfoVersion={#AppVersion}.0
+VersionInfoVersion={#AppWinVersion}
 VersionInfoProductName={#AppName}
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription=Azure Peak v{#AppVersion} Installer (Chapter 1: Forsaken City)
