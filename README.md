@@ -1,5 +1,10 @@
 # AZURE PEAK · 蔚蓝山巅
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-8A2BE2.svg)](./LICENSE)
+[![Engine: Godot 4.8](https://img.shields.io/badge/Engine-Godot%204.8-478CBF.svg)](https://godotengine.org/)
+[![Release](https://img.shields.io/github/v/release/Rayagn/AzurePeak?label=Release&color=2cb6ff)](https://github.com/Rayagn/AzurePeak/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/Rayagn/AzurePeak/release.yml?label=CI%20%26%2030%20Tests)](https://github.com/Rayagn/AzurePeak/actions)
+
 > **非官方非商业同人作品声明 / Non-Commercial Fan Project Disclaimer**  
 > 本项目为个人非商业同人学习与娱乐作品，与 *Celeste* 官方开发团队（Maddy Makes Games / Extremely OK Games）无关，未获其官方认可或背书。  
 > 本仓库原创代码、着色器、关卡布局与构建/安装脚本采用 **[MIT + No Capture License (MITNC-1.1)](./LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.1`，Source-Available 非 OSI 开源协议，禁止受排除 AI 实验室抓取与不对称使用）；`assets/celeste64/`、`assets/models3d/` 及衍生音频素材版权归 **Maddy Makes Games, Inc.** 及原作者所有，依官方 `EXOK/Celeste64` 许可条款仅限非商业同人用途（详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）。
