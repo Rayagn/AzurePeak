@@ -201,6 +201,11 @@ func move_x(amount: float, world, on_collide: Callable, ignore_dream: bool = fal
 	if step == 0:
 		return false
 	x_rem -= float(step)
+	return move_x_exact(step, world, on_collide, ignore_dream)
+
+func move_x_exact(step: int, world, on_collide: Callable, ignore_dream: bool = false) -> bool:
+	if step == 0:
+		return false
 	var s: int = 1 if step > 0 else -1
 	while step != 0:
 		var hit: Dictionary = world.collide_solid(x + s, y, w, h, null, ignore_dream)
@@ -223,6 +228,11 @@ func move_y(amount: float, world, on_collide: Callable, ignore_jump_thru: bool =
 	if step == 0:
 		return false
 	y_rem -= float(step)
+	return move_y_exact(step, world, on_collide, ignore_jump_thru, ignore_dream)
+
+func move_y_exact(step: int, world, on_collide: Callable, ignore_jump_thru: bool = false, ignore_dream: bool = false) -> bool:
+	if step == 0:
+		return false
 	var s: int = 1 if step > 0 else -1
 	while step != 0:
 		var hit: Dictionary = world.collide_solid(x, y + s, w, h, null, ignore_dream)
@@ -316,7 +326,7 @@ func bounce_from_spring(dir: String, game, from_x: float = -1.0, from_y: float =
 				y_rem = 0.0
 		vx = 0.0
 		vy = float(phys["spring_jump_speed"]) # -185.0
-		var_jump_timer = 0.20
+		var_jump_timer = float(phys["spring_var_jump_time"])
 		var_jump_speed = vy
 		force_move_x = 0
 		force_move_x_timer = 0.0
@@ -337,10 +347,10 @@ func bounce_from_spring(dir: String, game, from_x: float = -1.0, from_y: float =
 		else:
 			vx = s * side_spd
 		vy = float(phys["spring_side_y"]) # -140.0
-		var_jump_timer = 0.20
+		var_jump_timer = float(phys["spring_var_jump_time"])
 		var_jump_speed = vy
 		force_move_x = s
-		force_move_x_timer = 0.30 # 原版 SideBounceForceMoveXTime = 0.3f，避免按向墙壁立刻被吸回！
+		force_move_x_timer = float(phys["spring_side_force_time"]) # 原版 SideBounceForceMoveXTime = 0.3f，避免按向墙壁立刻被吸回！
 		scale_x = 1.45
 		scale_y = 0.60
 		game.emit_wall_jump(float(x) if s > 0 else float(x + w), y + h * 0.5, s)
@@ -646,7 +656,13 @@ func _update_climb(dt: float, inp: Dictionary, world, game) -> void:
 		return
 	var wall_hit: Dictionary = world.collide_solid(x + facing, y, w, h)
 	if wall_hit.is_empty():
-		if vy < 0.0:
+		var vanished_cassette := false
+		for s in world.solids:
+			if not s.collidable and s.get("kind") == "cassette_block":
+				if C.rects_overlap(x + facing, y, w, h, s.x, s.y, s.w, s.h):
+					vanished_cassette = true
+					break
+		if vy < 0.0 and not vanished_cassette:
 			vx = facing * float(phys["climb_hop_x"])
 			vy = float(phys["climb_hop_y"])
 			force_move_x = facing
@@ -663,12 +679,18 @@ func _update_climb(dt: float, inp: Dictionary, world, game) -> void:
 		return
 
 	var target_vy := 0.0
+	var sol_wall = wall_hit.get("solid", null) if wall_hit.get("type") == "solid" else null
 	if climb_no_move_timer <= 0.0:
 		var my := int(inp["move_y"])
 		if my < 0:
-			target_vy = float(phys["climb_up_speed"])
-			if not bool(phys["infinite_stamina"]):
-				stamina = maxf(0.0, stamina - float(phys["climb_up_cost"]) * dt)
+			# 1:1 原版 Player.cs 顶刺保护：攀爬带顶刺滑块时不会误触 ClimbHop 翻上尖刺！
+			if sol_wall != null and sol_wall.get("kind") == "zip" and (sol_wall.spikes as Array).has("top") and y <= sol_wall.y + 1:
+				target_vy = 0.0
+				vy = maxf(0.0, vy)
+			else:
+				target_vy = float(phys["climb_up_speed"])
+				if not bool(phys["infinite_stamina"]):
+					stamina = maxf(0.0, stamina - float(phys["climb_up_cost"]) * dt)
 		elif my > 0:
 			target_vy = float(phys["climb_down_speed"])
 			if randf() < 0.25:
@@ -677,7 +699,11 @@ func _update_climb(dt: float, inp: Dictionary, world, game) -> void:
 			if not bool(phys["infinite_stamina"]):
 				stamina = maxf(0.0, stamina - float(phys["climb_still_cost"]) * dt)
 	vx = 0.0
-	vy = C.approach(vy, target_vy, 900.0 * dt)
+	vy = C.approach(vy, target_vy, float(phys["climb_accel"]) * dt)
+	# 1:1 原版防底沿脱手保护：下落抓住砖底边缘时不因残余 vy > 0 滑脱！
+	if vy > 0.0 and int(inp["move_y"]) <= 0 and world.collide_solid(x + facing, y + 1, w, h).is_empty():
+		vy = 0.0
+		y_rem = 0.0
 
 func _start_dash_freeze(game) -> void:
 	var phys: Dictionary = game.phys
@@ -721,7 +747,7 @@ func _execute_dash(inp: Dictionary, game) -> void:
 	vy = dash_dir_y * float(phys["dash_speed"])
 
 	dash_timer = float(phys["dash_time"])
-	dash_attack_timer = dash_timer + 0.08
+	dash_attack_timer = dash_timer + float(phys["dash_attack_extra"])
 	dash_trail_timer = 0.0
 
 	if absf(dx) > 0.0 and dy == 0.0:
@@ -894,7 +920,7 @@ func _super_wall_jump(dir: int, game) -> void:
 	var_jump_speed = vy
 	auto_jump = false
 	force_move_x = dir
-	force_move_x_timer = 0.12
+	force_move_x_timer = float(phys["super_wall_jump_force_time"])
 	scale_x = 0.58; scale_y = 1.5
 	game.audio.play_sfx("super_jump")
 	game.shake(2.0, 0.09)
@@ -1037,7 +1063,7 @@ func _apply_celeste_wind(dt: float, world, game) -> void:
 	# 支持第 4 章阵风脉冲模式（入房即遇强风 -> 缓降平息窗口 -> 再起强风，雪花同步指示节奏！）
 	var mult: float = 1.0
 	if bool(game.room.get("wind_gust", false)):
-		var cyc := fmod(game.elapsed_time, 4.4)
+		var cyc := fmod(game.room_time, 4.4)
 		if cyc < 2.1:
 			mult = 1.12
 		elif cyc < 2.5:
@@ -1049,7 +1075,7 @@ func _apply_celeste_wind(dt: float, world, game) -> void:
 	active_wind_x = base_wx * mult
 	active_wind_y = base_wy * mult
 
-	if state == "dash" or state == "dream_dash" or state == "boost" or state == "red_dash" or state == "dead" or state == "respawn":
+	if state == "dash" or state == "dream_dash" or state == "boost" or state == "red_dash" or state == "dead" or state == "respawn" or game.transition_state != "none":
 		return
 
 	# 1. 水平风 (Player.cs WindMove):

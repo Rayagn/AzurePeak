@@ -17,6 +17,19 @@ const Mountain3DCls = preload("res://scripts/mountain_3d.gd")
 const UpdateCheckerCls = preload("res://scripts/update_checker.gd")
 
 const SAVE_PATH: String = "user://azure_peak_save.json"
+const CASSETTE_STEP_FRAMES: int = 10      # 原版 2018《蔚蓝》180 BPM 精确 8 分音符刻度 = 10 物理帧 (0.1667s)，零浮点漂移！
+const CASSETTE_STEPS_PER_PHASE: int = 8   # 每 8 步 = 80 帧 (1.3333s) 精准交替蓝/粉拍（第 5/6/7 步调内倒数，第 0 步同帧落锁！）
+const LANDMARK_ENTRY_ROOMS: Array[String] = ["1-1R", "1-2A", "1-3A", "1-4A", "1-5A", "1-6", "1-7", "1-8A"]
+const LANDMARK_TITLES: Array[String] = [
+	"1-1 · 起点 · 寒风栈道",
+	"1-2 · 钟楼 · 弹跳竖井",
+	"1-3 · 遗迹 · 落石古道",
+	"1-4 · 断桥 · 崩塌晶渊",
+	"1-5 · 十字街口 · 滑块枢",
+	"1-6 · 调度厅 · 三层中枢",
+	"1-7 · 裂谷 · 暴风雪岭",
+	"1-8 · 终局 · 纪念碑营地"
+]
 
 var phys: Dictionary = C.DEFAULT_PHYS.duplicate(true)
 var audio: AudioManager
@@ -47,17 +60,34 @@ var _wipe_mat: ShaderMaterial
 
 var mode: String = "title" # "title" | "playing" | "paused" | "victory"
 var rooms_data: Array = []
+var room_id_to_index: Dictionary = {}
 var total_berries: int = 0
 var room_index: int = 0
+var current_room_id: String = ""
 var room: Dictionary = {}
 var world = null
 var entities: Array = []
 var player: PlayerController
 
-# 大地图尺寸、房间内激活存档点与原版平滑镜头跟踪状态
+# 大地图尺寸、房间内激活存档点、房间确定性计时器与三层防反复横跳门户缓冲
 var room_px_w: int = C.SCREEN_W
 var room_px_h: int = C.SCREEN_H
 var active_spawn: Vector2i = Vector2i(2, 16)
+var active_spawn_facing: int = 1
+var room_time: float = 0.0
+var cassette_has_blocks: bool = false
+var cassette_frame_counter: int = 0
+var cassette_active_idx: int = 0
+var cassette_step_in_phase: int = 0
+var cassette_sub_beat: int = 0
+var cassette_last_total_step: int = -1
+var cassette_phase_frac: float = 0.0
+var cassette_swap_flash: float = 0.0
+var portal_grace_timer: float = 0.0
+var portal_arrival_edge: String = ""
+var portal_entry_x: float = 0.0
+var portal_entry_y: float = 0.0
+var _lock_toast_cooldown: float = 0.0
 var camera_x: float = 0.0
 var camera_y: float = float(C.VIEW_OFFSET_Y)
 var cam_look_x: float = 0.0
@@ -116,11 +146,22 @@ var dialog_portrait_key: String = "signpost"
 var dialog_anim_timer: float = 0.0
 var dialog_blip_timer: float = 0.0
 
-# 游玩统计与永久存档
+# 游玩统计、会话级持久化状态（死亡/重生/R重试/跨房均保留，仅回菜单重进清空）与永久存档
 var run_time: float = 0.0
 var run_deaths: int = 0
 var session_berries: Dictionary = {}
-var save_data: Dictionary = {"save_version": C.SAVE_FORMAT_VERSION, "berries": [], "best_time": null, "total_deaths": 0, "last_room": 0, "grab_toggle": false}
+var session_cassettes: Dictionary = {}
+var session_broken_blocks: Dictionary = {}
+var session_revealed_secrets: Dictionary = {}
+var session_visited_rooms: Dictionary = {}
+var session_room_checkpoints: Dictionary = {}
+var session_shown_area_maps: Dictionary = {}
+var last_entry_spawn_key: String = "default"
+# 面向第二章钥匙/跨房锁门的零侵入数据契约（第一章不放钥匙，架构一步到位）
+var session_flags: Dictionary = {}
+var session_keys: Array[String] = []
+var session_consumed_keys: Dictionary = {}
+var save_data: Dictionary = {"save_version": C.SAVE_FORMAT_VERSION, "berries": [], "cassettes": [], "visited_rooms": [], "best_time": null, "total_deaths": 0, "last_room": 0, "grab_toggle": false}
 
 # 手感实验室与输入状态（带 SOCD 后按优先 & 帧内短按锁存！）
 var show_hitboxes: bool = false
@@ -145,8 +186,12 @@ var test_keys_override = null
 
 func _ready() -> void:
 	rooms_data = LevelDataCls.get_rooms()
+	room_id_to_index.clear()
 	total_berries = 0
-	for r in rooms_data:
+	for i in range(rooms_data.size()):
+		var r: Dictionary = rooms_data[i]
+		var rid := String(r.get("room_id", "room_%d" % i))
+		room_id_to_index[rid] = i
 		for e in r["entities"]:
 			if e["type"] == "berry":
 				total_berries += 1
@@ -435,7 +480,7 @@ func _poll_input(dt: float) -> Dictionary:
 		jump_buffer_timer = maxf(0.0, jump_buffer_timer - dt)
 
 	if jp["dash"]:
-		dash_buffer_timer = 0.085
+		dash_buffer_timer = float(phys["dash_buffer_time"])
 	elif dash_buffer_timer > 0.0:
 		dash_buffer_timer = maxf(0.0, dash_buffer_timer - dt)
 
@@ -659,6 +704,13 @@ func step_fixed(dt: float) -> void:
 		if tech_banner_timer <= 0.0:
 			ui.hide_tech()
 
+	if _lock_toast_cooldown > 0.0:
+		_lock_toast_cooldown = maxf(0.0, _lock_toast_cooldown - dt)
+
+	if ui:
+		var moved_inp: bool = (int(inp["move_x"]) != 0 or int(inp["move_y"]) != 0 or bool(jp["jump"]) or bool(jp["dash"]))
+		ui.tick_chapter_map(dt, moved_inp)
+
 	if transition_state == "closing":
 		transition_alpha += dt * 4.2
 		if transition_alpha >= 1.0:
@@ -685,6 +737,17 @@ func step_fixed(dt: float) -> void:
 		_update_particles(dt * 0.25)
 		return
 
+	# 仅在有效物理帧且转场黑幕完全揭开后递增房间确定性时钟（确保阵风与节拍砖块相位在 --check 与 --playthrough 100% 一致！）
+	if transition_state == "none":
+		room_time += dt
+		if cassette_has_blocks:
+			_update_cassette_rhythm(dt)
+	if portal_grace_timer > 0.0:
+		portal_grace_timer = maxf(0.0, portal_grace_timer - dt)
+		if Vector2(float(player.x) - portal_entry_x, float(player.y) - portal_entry_y).length() >= 12.0 or portal_grace_timer <= 0.0:
+			portal_grace_timer = 0.0
+			portal_arrival_edge = ""
+
 	# 1. 先更新 Solid 平台（ZipMover / CrumbleBlock），保证骑乘推挤与 LiftBoost 精准！
 	for e in entities:
 		if e is GE.SolidEntity and e.has_method("update"):
@@ -697,29 +760,9 @@ func step_fixed(dt: float) -> void:
 		transition_state = "closing"
 		transition_alpha = 0.0
 
-	# 3. 任意大地图边界切房与跌落判定
+	# 3. 声明式多出口连通大地图门户路由 + 三层防反复横跳 + 底部出口优先于虚空坠死
 	if player.state != "dead" and player.state != "respawn":
-		if player.x < 0:
-			var wants_back: bool = int(inp["move_x"]) < 0 or player.vx < -10.0
-			if room_index > 0 and wants_back and player.x + player.w < 2:
-				_begin_room_transition(room_index - 1)
-			else:
-				player.x = 0
-				player.vx = maxf(0.0, player.vx)
-		if player.x + player.w > room_px_w:
-			if room_index < rooms_data.size() - 1:
-				_begin_room_transition(room_index + 1)
-			else:
-				player.x = room_px_w - player.w
-				player.vx = minf(0.0, player.vx)
-		if player.y <= 2:
-			if bool(room.get("top_exit", false)) and room_index < rooms_data.size() - 1:
-				_begin_room_transition(room_index + 1)
-			elif player.y < 0:
-				player.y = 0
-				player.vy = maxf(0.0, player.vy)
-		if player.y > room_px_h + 6:
-			player.die(self)
+		_check_room_portals(inp)
 
 	# 4. 更新非 Solid 实体
 	for e in entities:
@@ -839,7 +882,7 @@ func _check_story_cutscenes() -> void:
 		return
 
 	# 1. 原版最具代表性开场：从标题进入第 1 关瞬间直接黑屏圆形 SpotlightWipe 只聚焦 Madeline + 1.68x 特写 -> 停顿 -> 聚光灯猛然张开！
-	if room_index == 0 and _pending_intro_cutscene and not seen_cutscenes.has("intro_spotlight"):
+	if (current_room_id == "1-1R" or room_index == 0) and _pending_intro_cutscene and not seen_cutscenes.has("intro_spotlight"):
 		_pending_intro_cutscene = false
 		var bx := camera_x
 		var by := camera_y
@@ -853,61 +896,306 @@ func _check_story_cutscenes() -> void:
 			{"t": 0.00, "sfx": "spotlight_intro_in"},
 			{"t": 0.94, "sfx": "spotlight_intro_finish"}
 		], func():
-			audio.play_bgm_track("snow", AudioManager.BGM_NORMAL_DB, 1.5, 0.10)
+			audio.set_bgm_stage("intro")
+			if ui:
+				var a_id := int(room.get("area", 1))
+				session_shown_area_maps[a_id] = true
+				ui.show_chapter_map(a_id, String(room.get("section_name", "")))
 		, false)
 		return
 
-	# 2. 第 2 关尖刺钟楼抵达半山腰存档露台：原版 Level.ZoomTo 特写主角 -> ZoomAcross 仰拍高耸天窗 -> ZoomBack！
-	if room_index == 1 and not seen_cutscenes.has("clocktower_shaft"):
-		if player.on_ground and player.x >= 31 * C.TILE_SIZE and player.y <= 22 * C.TILE_SIZE:
+	# 2. 中段十字街口 Crossing 立体全景运镜（1.5s 简洁扫视露天信号井与滑块回程轨，暗示上下分叉，仅首次到达触发一次！）
+	if current_room_id == "1-5A" and not seen_cutscenes.has("crossing_vista"):
+		if player.on_ground and player.x >= 4 * C.TILE_SIZE:
 			var bx := camera_x
 			var by := camera_y
 			var puv := _get_player_screen_uv()
-			var top_uv := Vector2(0.5, 0.25)
-			_start_camera_cutscene("clocktower_shaft", [
-				{"t": 0.00, "x": bx, "y": by, "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0},
-				{"t": 0.35, "x": bx, "y": by, "zoom": 1.42, "focus": puv,    "spot": 1.5, "bars": 1.0},
-				{"t": 1.05, "x": 16.0, "y": 0.0, "zoom": 1.15, "focus": top_uv, "spot": 1.5, "bars": 1.0},
-				{"t": 1.35, "x": 16.0, "y": 0.0, "zoom": 1.15, "focus": top_uv, "spot": 1.5, "bars": 1.0},
-				{"t": 1.90, "x": bx, "y": by, "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0}
-			])
+			var sky_uv := Vector2(0.45, 0.22)
+			audio.set_bgm_muffled(true)
+			_start_camera_cutscene("crossing_vista", [
+				{"t": 0.00, "x": bx,       "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0},
+				{"t": 0.35, "x": bx,       "y": by,  "zoom": 1.24, "focus": puv,    "spot": 1.5, "bars": 0.85},
+				{"t": 0.92, "x": bx + 48.0,"y": 0.0, "zoom": 1.06, "focus": sky_uv, "spot": 1.5, "bars": 0.85},
+				{"t": 1.15, "x": bx + 48.0,"y": 0.0, "zoom": 1.06, "focus": sky_uv, "spot": 1.5, "bars": 0.85},
+				{"t": 1.55, "x": bx,       "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0}
+			], [], func():
+				audio.set_bgm_muffled(false)
+			)
 			return
 
-	# 3. 第 8 关蔚蓝之巅登上云海大平台：原版 Level.ZoomTo 特写 -> 缓推聚焦金色山顶纪念碑 -> 退回全景！
-	if room_index == 7 and not seen_cutscenes.has("summit_reveal"):
-		if player.on_ground and player.x >= 63 * C.TILE_SIZE and player.y <= 11 * C.TILE_SIZE:
+	# 3. 终点暮色纪念碑营地双视角推镜（从高空鹰脊悬崖俯瞰全景 OR 主线地面推向金色纪念碑！）
+	if current_room_id == "1-8B" and not seen_cutscenes.has("summit_reveal"):
+		var from_cliff: bool = (last_entry_spawn_key == "from_eagle_ridge")
+		if player.on_ground and (from_cliff or player.x >= 8 * C.TILE_SIZE):
 			var bx := camera_x
 			var by := camera_y
 			var end_x := maxf(0.0, float(room_px_w - C.VIEW_W))
 			var puv := _get_player_screen_uv()
-			var mon_uv := Vector2(0.76, 0.36)
-			_start_camera_cutscene("summit_reveal", [
-				{"t": 0.00, "x": bx,    "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0},
-				{"t": 0.42, "x": bx,    "y": by,  "zoom": 1.48, "focus": puv,    "spot": 1.5, "bars": 1.0},
-				{"t": 1.18, "x": end_x, "y": 0.0, "zoom": 1.32, "focus": mon_uv, "spot": 1.5, "bars": 1.0},
-				{"t": 1.58, "x": end_x, "y": 0.0, "zoom": 1.32, "focus": mon_uv, "spot": 1.5, "bars": 1.0},
-				{"t": 2.15, "x": bx,    "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0}
-			])
+			var mon_uv := Vector2(0.76, 0.45)
+			if from_cliff:
+				_start_camera_cutscene("summit_reveal", [
+					{"t": 0.00, "x": bx,    "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0},
+					{"t": 0.38, "x": bx,    "y": by,  "zoom": 1.22, "focus": puv,    "spot": 1.5, "bars": 1.0},
+					{"t": 1.25, "x": end_x, "y": by,  "zoom": 1.26, "focus": mon_uv, "spot": 1.5, "bars": 1.0},
+					{"t": 1.65, "x": end_x, "y": by,  "zoom": 1.26, "focus": mon_uv, "spot": 1.5, "bars": 1.0},
+					{"t": 2.20, "x": bx,    "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0}
+				])
+			else:
+				_start_camera_cutscene("summit_reveal", [
+					{"t": 0.00, "x": bx,    "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0},
+					{"t": 0.42, "x": bx,    "y": by,  "zoom": 1.48, "focus": puv,    "spot": 1.5, "bars": 1.0},
+					{"t": 1.18, "x": end_x, "y": 0.0, "zoom": 1.32, "focus": mon_uv, "spot": 1.5, "bars": 1.0},
+					{"t": 1.58, "x": end_x, "y": 0.0, "zoom": 1.32, "focus": mon_uv, "spot": 1.5, "bars": 1.0},
+					{"t": 2.15, "x": bx,    "y": by,  "zoom": 1.00, "focus": puv,    "spot": 1.5, "bars": 0.0}
+				])
 			return
 
 # ---------------------------------------------------------------------------
-# 房间加载、转场、死亡与结算
+# 会话级持久化 API、Room Graph 门户与房间加载
 # ---------------------------------------------------------------------------
+func reset_session_state(clear_berries: bool = true) -> void:
+	if clear_berries:
+		session_berries.clear()
+		session_cassettes.clear()
+	session_broken_blocks.clear()
+	session_revealed_secrets.clear()
+	session_visited_rooms.clear()
+	session_room_checkpoints.clear()
+	session_shown_area_maps.clear()
+	session_flags.clear()
+	session_keys.clear()
+	session_consumed_keys.clear()
+
+func has_session_flag(flag: String) -> bool:
+	return flag == "" or bool(session_flags.get(flag, false))
+
+func set_session_flag(flag: String, value = true) -> void:
+	if flag == "":
+		return
+	session_flags[flag] = value
+	for e in entities:
+		if e.has_method("on_session_flag_changed"):
+			e.on_session_flag_changed(flag, value, self)
+
+func get_room_index_by_id(rid: String) -> int:
+	if room_id_to_index.has(rid):
+		return int(room_id_to_index[rid])
+	return -1
+
+func get_room_def(rid: String) -> Dictionary:
+	var idx := get_room_index_by_id(rid)
+	if idx >= 0 and idx < rooms_data.size():
+		return rooms_data[idx]
+	return {}
+
+func get_landmark_entry_room_id(lm_idx: int) -> String:
+	var clamped := clampi(lm_idx, 0, LANDMARK_ENTRY_ROOMS.size() - 1)
+	var rid := LANDMARK_ENTRY_ROOMS[clamped]
+	if room_id_to_index.has(rid):
+		return rid
+	return String(rooms_data[clampi(lm_idx, 0, rooms_data.size() - 1)].get("room_id", "room_0"))
+
+func _opposite_edge(edge: String) -> String:
+	match edge:
+		"left": return "right"
+		"right": return "left"
+		"top": return "bottom"
+		"bottom": return "top"
+	return ""
+
+func _can_unlock_or_pass_exit(ex: Dictionary) -> bool:
+	var req := String(ex.get("require_flag", ""))
+	if req == "" or has_session_flag(req):
+		var u_flag := String(ex.get("unlock_flag", ""))
+		if u_flag != "":
+			set_session_flag(u_flag, true)
+		return true
+	var need_key := String(ex.get("consume_key", ""))
+	if need_key != "" and session_keys.has(need_key):
+		session_keys.erase(need_key)
+		session_consumed_keys[need_key] = true
+		set_session_flag(req, true)
+		var u_flag := String(ex.get("unlock_flag", ""))
+		if u_flag != "":
+			set_session_flag(u_flag, true)
+		audio.play_sfx("gate_open", 0.01)
+		trigger_tech_banner("DOOR UNLOCKED!")
+		return true
+	if _lock_toast_cooldown <= 0.0:
+		_lock_toast_cooldown = 0.8
+		audio.play_sfx("ui_toggle_off", 0.01)
+		floating_texts.append({"x": float(player.x), "y": float(player.y - 10), "text": "LOCKED", "color": Color("#ff8a9e"), "size": 16, "life": 0.75, "max_life": 0.75})
+	return false
+
+func _find_matching_exit(edge: String, tile_coord: int) -> Dictionary:
+	if portal_grace_timer > 0.0 and portal_arrival_edge == edge:
+		return {}
+	var exits_arr = room.get("exits", [])
+	if not (exits_arr is Array):
+		return {}
+	for ex in exits_arr:
+		if String(ex.get("edge", "")) != edge:
+			continue
+		var min_t := int(ex.get("min_t", -999))
+		var max_t := int(ex.get("max_t", 9999))
+		if tile_coord >= min_t and tile_coord <= max_t:
+			return ex
+	return {}
+
+func _check_room_portals(inp: Dictionary) -> void:
+	var exits_arr = room.get("exits", [])
+	var has_graph: bool = (exits_arr is Array and not (exits_arr as Array).is_empty())
+	var ptx := clampi(int((float(player.x) + float(player.w) * 0.5) / float(C.TILE_SIZE)), 0, maxi(0, world.cols - 1))
+	var pty := clampi(int((float(player.y) + float(player.h) * 0.5) / float(C.TILE_SIZE)), 0, maxi(0, world.rows - 1))
+
+	if has_graph:
+		# 1. 左边界门户（外向意图过滤）
+		if player.x < 0:
+			var wants_left: bool = int(inp["move_x"]) < 0 or player.vx < -8.0 or player.x < -2
+			var ex := _find_matching_exit("left", pty) if wants_left else {}
+			if not ex.is_empty() and _can_unlock_or_pass_exit(ex):
+				_begin_portal_transition(ex)
+				return
+			player.x = 0
+			player.vx = maxf(0.0, player.vx)
+		# 2. 右边界门户
+		if player.x + player.w > room_px_w:
+			var wants_right: bool = int(inp["move_x"]) > 0 or player.vx > 8.0 or player.x + player.w > room_px_w + 2
+			var ex := _find_matching_exit("right", pty) if wants_right else {}
+			if not ex.is_empty() and _can_unlock_or_pass_exit(ex):
+				_begin_portal_transition(ex)
+				return
+			player.x = room_px_w - player.w
+			player.vx = minf(0.0, player.vx)
+		# 3. 顶部边界门户
+		if player.y <= 2:
+			var wants_up: bool = player.vy < -5.0 or (player.state == "climb" and int(inp["move_y"]) < 0) or player.y <= 0
+			var ex := _find_matching_exit("top", ptx) if wants_up else {}
+			if not ex.is_empty() and _can_unlock_or_pass_exit(ex):
+				_begin_portal_transition(ex)
+				return
+			if player.y < 0:
+				player.y = 0
+				player.vy = maxf(0.0, player.vy)
+		# 4. 底部边界门户（必须严格优先于虚空坠死判定！）
+		if player.y + player.h >= room_px_h + 2 and player.vy >= 0.0:
+			var ex := _find_matching_exit("bottom", ptx)
+			if not ex.is_empty() and _can_unlock_or_pass_exit(ex):
+				_begin_portal_transition(ex)
+				return
+		if player.y > room_px_h + 6:
+			player.die(self)
+		return
+
+	# 兼容旧版线性边界退化路径
+	if player.x < 0:
+		var wants_back: bool = int(inp["move_x"]) < 0 or player.vx < -10.0
+		if room_index > 0 and wants_back and player.x + player.w < 2:
+			_begin_room_transition(room_index - 1)
+		else:
+			player.x = 0
+			player.vx = maxf(0.0, player.vx)
+	if player.x + player.w > room_px_w:
+		if room_index < rooms_data.size() - 1:
+			_begin_room_transition(room_index + 1)
+		else:
+			player.x = room_px_w - player.w
+			player.vx = minf(0.0, player.vx)
+	if player.y <= 2:
+		if bool(room.get("top_exit", false)) and room_index < rooms_data.size() - 1:
+			_begin_room_transition(room_index + 1)
+		elif player.y < 0:
+			player.y = 0
+			player.vy = maxf(0.0, player.vy)
+	if player.y > room_px_h + 6:
+		player.die(self)
+
+func _update_cassette_rhythm(dt: float) -> void:
+	if cassette_swap_flash > 0.0:
+		cassette_swap_flash = maxf(0.0, cassette_swap_flash - dt * 4.5)
+	var total_step: int = int(cassette_frame_counter / CASSETTE_STEP_FRAMES)
+	var step_rem: int = cassette_frame_counter % CASSETTE_STEP_FRAMES
+	cassette_frame_counter += 1
+
+	var new_active: int = int(total_step / CASSETTE_STEPS_PER_PHASE) % 2
+	var new_step8: int = total_step % CASSETTE_STEPS_PER_PHASE
+	cassette_phase_frac = (float(new_step8) + float(step_rem) / float(CASSETTE_STEP_FRAMES)) / float(CASSETTE_STEPS_PER_PHASE)
+
+	if total_step != cassette_last_total_step:
+		var prev_step := cassette_last_total_step
+		cassette_last_total_step = total_step
+		cassette_active_idx = new_active
+		cassette_step_in_phase = new_step8
+		cassette_sub_beat = int(new_step8 / 2)
+		for e in entities:
+			if e is GE.CassetteBlock:
+				if prev_step < 0:
+					e.sync_immediate(new_active, new_step8, self)
+				else:
+					e.on_beat_step(new_active, new_step8, self)
+		if new_step8 == 0:
+			cassette_swap_flash = 1.0
+		if audio != null:
+			audio.play_cassette_step(total_step)
+
 func load_room(idx: int, play_respawn_fx: bool) -> void:
-	room_index = clampi(idx, 0, rooms_data.size() - 1)
+	var ci := clampi(idx, 0, rooms_data.size() - 1)
+	var rid := String(rooms_data[ci].get("room_id", "room_%d" % ci))
+	load_room_by_id(rid, "default", 0, play_respawn_fx, 0.0, "", 0.0)
+
+func load_room_by_id(target_room_id: String, spawn_key: String = "default", override_facing: int = 0, play_respawn_fx: bool = false, entry_vy: float = 0.0, src_edge: String = "", entry_vx: float = 0.0) -> void:
+	var prev_bgm_stage: String = String(room.get("bgm_stage", ""))
+	var idx := get_room_index_by_id(target_room_id)
+	if idx < 0:
+		idx = clampi(room_index, 0, rooms_data.size() - 1)
+	room_index = idx
+	last_entry_spawn_key = spawn_key
 	var built := LevelDataCls.build_room(rooms_data[room_index])
 	room = built["def"]
+	current_room_id = String(room.get("room_id", "room_%d" % room_index))
 	world = built["world"]
 	entities = built["entities"]
 	room_px_w = world.cols * C.TILE_SIZE
 	room_px_h = world.rows * C.TILE_SIZE
+	room_time = 0.0
 
-	world_view.bake_room_tiles(world, String(room["theme"]), room_index)
+	cassette_has_blocks = false
+	for e in entities:
+		if e is GE.CassetteBlock:
+			cassette_has_blocks = true
+			break
+	cassette_frame_counter = 0
+	cassette_active_idx = 0
+	cassette_step_in_phase = 0
+	cassette_sub_beat = 0
+	cassette_last_total_step = -1
+	cassette_phase_frac = 0.0
+	cassette_swap_flash = 0.0
+
+	# 回填本次游玩会话级持久化状态（已碎暗墙、已揭暗室遮罩 alpha=0、已收集草莓、跨房开关等）
+	for e in entities:
+		if e.has_method("apply_session_state"):
+			e.apply_session_state(self)
+
+	session_visited_rooms[current_room_id] = true
+	var v_arr: Array = save_data.get("visited_rooms", [])
+	if not v_arr.has(current_room_id):
+		v_arr.append(current_room_id)
+		save_data["visited_rooms"] = v_arr
+
+	world_view.bake_room_tiles(world, String(room["theme"]), current_room_id)
 	world_view.update_room_weather(String(room["theme"]), float(room["wind_x"]))
 	if mode == "playing" and audio:
 		var wx_abs := absf(float(room["wind_x"]))
-		var amb_db: float = AudioManager.AMB_WINDY_DB if (wx_abs >= 25.0 or bool(room.get("wind_gust", false))) else (AudioManager.AMB_MENU_DB if wx_abs > 5.0 else AudioManager.AMB_CALM_DB)
+		var bgm_st := String(room.get("bgm_stage", "city"))
+		if bgm_st == "cassette" and prev_bgm_stage != "cassette" and prev_bgm_stage != "":
+			audio.play_sfx("cassette_enter", 0.01)
+		elif prev_bgm_stage == "cassette" and bgm_st != "cassette":
+			audio.play_sfx("cassette_exit", 0.01)
+		var amb_db: float = AudioManager.AMB_CALM_DB if (bgm_st == "epilogue" or bgm_st == "cassette") else (AudioManager.AMB_STORM_DB if bgm_st == "storm" else (AudioManager.AMB_WINDY_DB if (wx_abs >= 25.0 or bool(room.get("wind_gust", false))) else (AudioManager.AMB_MENU_DB if wx_abs > 5.0 else AudioManager.AMB_CALM_DB)))
 		audio.fade_ambience_to(amb_db, 0.9, 0.0)
+		if not _pending_intro_cutscene:
+			audio.set_bgm_stage(bgm_st)
 	if _atmos_mat:
 		_atmos_mat.set_shader_parameter("wind_speed", float(room["wind_x"]) * 0.004)
 		if room["theme"] == "summit":
@@ -920,23 +1208,68 @@ func load_room(idx: int, play_respawn_fx: bool) -> void:
 	cutscene_bar_alpha = 0.0
 	freeze_timer = 0.0
 
-	active_spawn = room["spawn"]
+	var spawns_dict: Dictionary = room.get("spawns", {})
+	var sp_entry = spawns_dict.get(spawn_key, spawns_dict.get("default", null))
+	if sp_entry is Dictionary:
+		active_spawn = Vector2i(int(sp_entry["tx"]), int(sp_entry["ty"]))
+		active_spawn_facing = override_facing if override_facing != 0 else int(sp_entry.get("facing", 1))
+	else:
+		active_spawn = room["spawn"]
+		active_spawn_facing = override_facing if override_facing != 0 else 1
+
 	var sx := active_spawn.x * C.TILE_SIZE
 	var sy := active_spawn.y * C.TILE_SIZE + (C.TILE_SIZE - 11)
-	player.reset_at(sx, sy, 1, phys)
+	player.reset_at(sx, sy, active_spawn_facing, phys)
+	# 原版 Celeste 同款 Top-Exit Auto-Pop：从底部顶口切入无实底敞口竖井时自动上跃 +4.75 格，绝不悬空跌回下层房！
+	var feet_supported: bool = not world.collide_ground(player.x, player.y, player.w, player.h).is_empty()
+	if src_edge == "top" and not feet_supported:
+		var pop_vy: float = entry_vy if entry_vy < -1.0 else -155.0
+		player.vy = pop_vy
+		player.var_jump_speed = pop_vy
+		player.var_jump_timer = 0.16
+		player.auto_jump = true
+		player.on_ground = false
+		if absf(entry_vx) > 0.1:
+			player.vx = entry_vx
+	elif absf(entry_vy) > 0.1 and not feet_supported:
+		player.vy = entry_vy
+		player.on_ground = false
+		if absf(entry_vx) > 0.1:
+			player.vx = entry_vx
 	_update_camera(0.0, true)
 
-	if room_index > int(save_data.get("last_room", 0)):
-		save_data["last_room"] = room_index
+	if src_edge != "":
+		portal_arrival_edge = _opposite_edge(src_edge)
+		portal_grace_timer = 0.22
+		portal_entry_x = float(player.x)
+		portal_entry_y = float(player.y)
+	else:
+		portal_arrival_edge = ""
+		portal_grace_timer = 0.0
+
+	var lm_id := int(room.get("landmark_id", room_index))
+	if lm_id > int(save_data.get("last_room", 0)):
+		save_data["last_room"] = lm_id
 		_persist_save()
 
 	if play_respawn_fx:
 		player.start_respawn_intro(self)
 
-	ui.update_hud(get_total_berries(), total_berries, run_deaths, _format_time(run_time), String(room["name"]))
+	# 4 大经典子区域首次踏入安全枢纽入口台时自动浮现 2.2s 非阻塞章节进度地图（零空平地走廊也能清晰感知旅程进度！）
+	var area_id := int(room.get("area", 1))
+	var should_show_map: bool = bool(room.get("is_area_entry", false)) and not session_shown_area_maps.has(area_id)
+	if mode == "playing" and ui and should_show_map and not _pending_intro_cutscene:
+		session_shown_area_maps[area_id] = true
+		ui.show_chapter_map(area_id, String(room.get("section_name", "")))
+
+	var hud_label := String(room.get("section_name", ""))
+	var display_name := String(room["name"]) if hud_label == "" else ("%s · %s" % [current_room_id, hud_label])
+	ui.update_hud(get_total_berries(), total_berries, run_deaths, _format_time(run_time), display_name)
 
 func activate_checkpoint(cp) -> void:
 	active_spawn = Vector2i(cp.tx, cp.ty - 1)
+	active_spawn_facing = 1
+	session_room_checkpoints[current_room_id] = {"tx": active_spawn.x, "ty": active_spawn.y, "facing": active_spawn_facing}
 	for e in entities:
 		if e is GE.TouchSwitch and e.activated:
 			e.locked_by_checkpoint = true
@@ -952,6 +1285,15 @@ func retry_current_room() -> void:
 	if transition_state != "none":
 		return
 	close_dialog()
+	room_time = 0.0
+	var deterministic_reset: bool = (DisplayServer.get_name() == "headless" or test_keys_override != null)
+	if deterministic_reset:
+		cassette_frame_counter = 0
+		cassette_active_idx = 0
+		cassette_step_in_phase = 0
+		cassette_sub_beat = 0
+		cassette_last_total_step = -1
+		cassette_phase_frac = 0.0
 	for e in entities:
 		if e.has_method("reset"): e.reset()
 		if e.has_method("reset_for_retry"): e.reset_for_retry()
@@ -959,21 +1301,43 @@ func retry_current_room() -> void:
 	var sp: Vector2i = active_spawn
 	var sx := sp.x * C.TILE_SIZE
 	var sy := sp.y * C.TILE_SIZE + (C.TILE_SIZE - 11)
-	player.reset_at(sx, sy, 1, phys)
+	player.reset_at(sx, sy, active_spawn_facing, phys)
+	if cassette_has_blocks and not deterministic_reset:
+		for e in entities:
+			if e is GE.CassetteBlock:
+				e.sync_immediate(cassette_active_idx, cassette_step_in_phase, self)
 	_update_camera(0.0, true)
 	player.start_respawn_intro(self)
 
-func _begin_room_transition(next_idx: int) -> void:
-	if transition_state != "none":
-		return
+func _bank_following_berries() -> void:
 	for e in entities:
 		if e is GE.Strawberry and e.state == "following":
 			e.state = "collected"
 			collect_berry(e.id, e.x, e.y)
+
+func _begin_room_transition(next_idx: int) -> void:
+	if transition_state != "none":
+		return
+	_bank_following_berries()
 	transition_state = "closing"
 	transition_alpha = 0.0
 	pending_transition_action = func():
 		load_room(next_idx, false)
+
+func _begin_portal_transition(ex: Dictionary) -> void:
+	if transition_state != "none":
+		return
+	_bank_following_berries()
+	var target_rid := String(ex.get("to_room", ""))
+	var target_spawn := String(ex.get("to_spawn", "default"))
+	var target_facing := int(ex.get("to_facing", 0))
+	var entry_vy := float(ex.get("entry_vy", 0.0))
+	var entry_vx := float(ex.get("entry_vx", 0.0))
+	var src_edge := String(ex.get("edge", ""))
+	transition_state = "closing"
+	transition_alpha = 0.0
+	pending_transition_action = func():
+		load_room_by_id(target_rid, target_spawn, target_facing, false, entry_vy, src_edge, entry_vx)
 
 func on_player_dash() -> void:
 	for e in entities:
@@ -1011,13 +1375,26 @@ func on_player_death(_x: float, _y: float) -> void:
 	freeze(0.06)
 	rumble(0.75, 0.55, 0.24)
 	pending_transition_action = func():
+		room_time = 0.0
+		var deterministic_reset: bool = (DisplayServer.get_name() == "headless" or test_keys_override != null)
+		if deterministic_reset:
+			cassette_frame_counter = 0
+			cassette_active_idx = 0
+			cassette_step_in_phase = 0
+			cassette_sub_beat = 0
+			cassette_last_total_step = -1
+			cassette_phase_frac = 0.0
 		for e in entities:
 			if e.has_method("reset"): e.reset()
 			if e.has_method("reset_for_retry"): e.reset_for_retry()
 		var sp: Vector2i = active_spawn
 		var sx := sp.x * C.TILE_SIZE
 		var sy := sp.y * C.TILE_SIZE + (C.TILE_SIZE - 11)
-		player.reset_at(sx, sy, 1, phys)
+		player.reset_at(sx, sy, active_spawn_facing, phys)
+		if cassette_has_blocks and not deterministic_reset:
+			for e in entities:
+				if e is GE.CassetteBlock:
+					e.sync_immediate(cassette_active_idx, cassette_step_in_phase, self)
 		_update_camera(0.0, true)
 		player.start_respawn_intro(self)
 
@@ -1036,6 +1413,39 @@ func collect_berry(bid: String, bx: float, by: float) -> void:
 
 func is_berry_saved(bid: String) -> bool:
 	return (save_data.get("berries", []) as Array).has(bid)
+
+func collect_cassette(cid: String, cx: float, cy: float) -> void:
+	session_cassettes[cid] = true
+	var arr: Array = save_data.get("cassettes", [])
+	if not arr.has(cid):
+		arr.append(cid)
+		save_data["cassettes"] = arr
+		_persist_save()
+	# 空中收录磁带顺手回满冲刺与体力，配合原版清澈发现和弦 (secret) 庆祝！
+	player.refill_dash(phys)
+	player.refill_stamina(phys)
+	freeze(0.085)
+	shake(3.0, 0.18)
+	rumble(0.48, 0.32, 0.18)
+	audio.duck_cassette_synth(-8.0, 0.75, 0.6)
+	audio.play_sfx("secret", 0.01)
+	emit_crystal_burst(cx, cy, Color("#2cb6ff"))
+	emit_crystal_burst(cx, cy, Color("#ff4fd8"))
+	emit_shockwave(cx, cy, Color("#ff4fd8"), 30.0, 0.36)
+	floating_texts.append({"x": cx, "y": cy - 10.0, "text": "B-SIDE TAPE ♪", "color": Color("#ff8cf0"), "size": 22, "life": 1.8, "max_life": 1.8})
+	trigger_tech_banner("♪ 已收录 B 面磁带 · 第一章《遗忘都市》")
+
+func is_cassette_saved(cid: String) -> bool:
+	return (save_data.get("cassettes", []) as Array).has(cid)
+
+func has_cassette(cid: String) -> bool:
+	return session_cassettes.has(cid) or is_cassette_saved(cid)
+
+func get_total_cassettes() -> int:
+	var m := {}
+	for c in save_data.get("cassettes", []): m[c] = true
+	for c in session_cassettes.keys(): m[c] = true
+	return m.size()
 
 func get_total_berries() -> int:
 	var m := {}
@@ -1077,6 +1487,7 @@ func trigger_victory(instant: bool = false) -> void:
 		{"t": 0.00, "sfx": "spotlight_outro_in"},
 		{"t": 0.98, "sfx": "spotlight_outro_finish"}
 	], show_card, false)
+	cutscene_id = "summit_victory"
 
 # ---------------------------------------------------------------------------
 # 反馈工具：顿帧、震屏、手柄震动、GPU 冲刺水波纹、粒子与对话
@@ -1332,6 +1743,7 @@ func open_dialog_sequence(entries: Array) -> void:
 	dialog_queue = entries
 	dialog_index = 0
 	dialog_open = true
+	audio.set_bgm_muffled(true)
 	_show_dialog_page()
 	audio.play_sfx("climb_hop")
 
@@ -1383,6 +1795,7 @@ func close_dialog() -> void:
 		return
 	dialog_open = false
 	dialog_queue.clear()
+	audio.set_bgm_muffled(false)
 	ui.hide_dialog()
 
 # ---------------------------------------------------------------------------
@@ -1394,15 +1807,17 @@ func set_title_3d_active(active: bool) -> void:
 	if _sv_3d:
 		_sv_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
 
-func launch_from_title(idx: int, reset_stats: bool) -> void:
+func launch_from_title(lm_idx: int, reset_stats: bool) -> void:
 	if _launching_from_3d:
 		return
 	_launching_from_3d = true
+	var safe_lm := clampi(lm_idx, 0, LANDMARK_ENTRY_ROOMS.size() - 1)
+	var target_rid := get_landmark_entry_room_id(safe_lm)
 	# 干脆确认音 + 柔和收尾标题曲与和弦，同时呼啸风雪略增强呼应 3D 穿云俯冲！
 	audio.play_sfx("ui_select", 0.0, -1.0)
 	audio.stop_stinger(0.32)
 	audio.fade_ambience_to(AudioManager.AMB_DIVE_DB, 0.45, 0.0)
-	if idx == 0 and reset_stats:
+	if safe_lm == 0 and reset_stats:
 		# 即将进入黑屏聚光灯开场动画：先平滑静音标题曲，等聚光灯彻底展开后再淡入第一章雪山主旋律
 		audio.stop_bgm(0.45)
 	else:
@@ -1410,7 +1825,7 @@ func launch_from_title(idx: int, reset_stats: bool) -> void:
 	if ui:
 		ui.play_dive_out()
 	if mountain_3d:
-		mountain_3d.set_room_focus(idx)
+		mountain_3d.set_room_focus(safe_lm)
 		mountain_3d.set_view("dive")
 	var tw := create_tween()
 	tw.tween_interval(0.46)
@@ -1421,8 +1836,8 @@ func launch_from_title(idx: int, reset_stats: bool) -> void:
 	tw.tween_property(self, "transition_alpha", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	tw.tween_callback(func():
 		_launching_from_3d = false
-		start_chapter(idx, reset_stats)
-		if idx == 0 and reset_stats:
+		start_chapter_by_id(target_rid, reset_stats)
+		if safe_lm == 0 and reset_stats:
 			transition_state = "none"
 			transition_alpha = 0.0
 		else:
@@ -1430,7 +1845,15 @@ func launch_from_title(idx: int, reset_stats: bool) -> void:
 			transition_alpha = 1.0
 	)
 
+func start_landmark(lm_idx: int, reset_stats: bool) -> void:
+	start_chapter_by_id(get_landmark_entry_room_id(lm_idx), reset_stats)
+
 func start_chapter(idx: int, reset_stats: bool) -> void:
+	var ci := clampi(idx, 0, rooms_data.size() - 1)
+	var rid := String(rooms_data[ci].get("room_id", "room_%d" % ci))
+	start_chapter_by_id(rid, reset_stats)
+
+func start_chapter_by_id(rid: String, reset_stats: bool) -> void:
 	_launching_from_3d = false
 	set_title_3d_active(false)
 	ui.title_overlay.visible = false
@@ -1438,10 +1861,14 @@ func start_chapter(idx: int, reset_stats: bool) -> void:
 	ui.pause_overlay.visible = false
 	ui.victory_overlay.visible = false
 	ui.hud_root.visible = true
+	var idx := get_room_index_by_id(rid)
+	if idx < 0:
+		idx = 0
+	# 从标题或暂停菜单重新进入关卡：清空本次会话的已破暗墙、已揭暗室遮罩与跨房开关！
+	reset_session_state(reset_stats)
 	if reset_stats:
 		run_time = 0.0
 		run_deaths = 0
-		session_berries.clear()
 		if idx == 0:
 			is_fresh_story_run = true
 			seen_cutscenes.clear()
@@ -1449,6 +1876,9 @@ func start_chapter(idx: int, reset_stats: bool) -> void:
 		else:
 			is_fresh_story_run = false
 			_pending_intro_cutscene = false
+	else:
+		is_fresh_story_run = false
+		_pending_intro_cutscene = false
 	mode = "playing"
 	close_dialog()
 	var fresh_intro := (reset_stats and idx == 0)
@@ -1460,10 +1890,10 @@ func start_chapter(idx: int, reset_stats: bool) -> void:
 	else:
 		audio.stop_stinger(0.20)
 		audio.play_bgm_track("snow", AudioManager.BGM_NORMAL_DB, 0.9, 0.0)
-	load_room(idx, not fresh_intro)
+	load_room_by_id(rid, "default", 0, not fresh_intro, 0.0, "")
 	if fresh_intro:
 		# 直接稳站雪地并立刻进入黑屏聚光灯开场（绝不先闪一下亮屏再变黑！）
-		player.y = 18 * C.TILE_SIZE - player.h
+		player.y = (active_spawn.y + 1) * C.TILE_SIZE - player.h
 		player.on_ground = true
 		_update_camera(0.0, true)
 		_check_story_cutscenes()
@@ -1471,6 +1901,7 @@ func start_chapter(idx: int, reset_stats: bool) -> void:
 func pause_game() -> void:
 	mode = "paused"
 	audio.play_sfx("ui_pause", 0.01)
+	audio.set_bgm_muffled(true)
 	if audio.is_bgm_playing():
 		audio.fade_bgm_to(AudioManager.BGM_PAUSE_DB, 0.28)
 	ui.show_pause()
@@ -1478,7 +1909,8 @@ func pause_game() -> void:
 func resume_game() -> void:
 	mode = "playing"
 	audio.play_sfx("ui_unpause", 0.01)
-	audio.fade_bgm_to(AudioManager.BGM_NORMAL_DB, 0.35)
+	audio.set_bgm_muffled(false)
+	audio.set_bgm_stage(String(room.get("bgm_stage", "city")))
 	ui.hide_pause()
 
 func toggle_pause() -> void:
@@ -1502,13 +1934,16 @@ func back_to_title() -> void:
 	ui.victory_overlay.visible = false
 	ui.hud_root.visible = false
 	ui.lab_panel.visible = false
+	ui.hide_chapter_map()
+	reset_session_state(true)
 	sync_mouse_visibility()
 	set_title_3d_active(true)
 	if mountain_3d:
 		mountain_3d.set_view("main_menu")
 	audio.stop_stinger(0.25)
+	audio.set_bgm_muffled(false, true)
 	audio.fade_ambience_to(AudioManager.AMB_MENU_DB, 0.9, 0.0)
-	audio.play_bgm_track("title", AudioManager.BGM_TITLE_DB, 1.2, 0.0)
+	audio.set_bgm_stage("title")
 	ui.enter_title_main_menu(true)
 	load_room(0, false)
 	_update_title_stats()
@@ -1606,10 +2041,110 @@ func _update_title_stats() -> void:
 	var bt = save_data.get("best_time", null)
 	var td: int = int(save_data.get("total_deaths", 0))
 	if bc == 0 and bt == null and td == 0:
-		ui.update_title_stats("全章节共 %d 个硬核房间 · %d 颗草莓等你收集" % [rooms_data.size(), total_berries])
+		ui.update_title_stats("第一章《遗忘都市》1-1 ~ 1-8 · %d 颗草莓等你收集" % total_berries)
 		return
-	var best_s := ("最佳登顶 " + _format_time(float(bt))) if bt != null else "尚未登顶"
+	var best_s := ("第一章最佳 " + _format_time(float(bt))) if bt != null else "尚未通关"
 	ui.update_title_stats("已收集草莓 %d/%d · %s · 累计重试 %d 次" % [bc, total_berries, best_s, td])
+
+# ---------------------------------------------------------------------------
+# 官方 platformer-levels 模拟玩家测量钩子（零侵入，供 tests/measure_difficulty.gd 调用）
+# ---------------------------------------------------------------------------
+func level_hook_rooms() -> Array:
+	var out: Array = []
+	for i in range(rooms_data.size()):
+		var r: Dictionary = rooms_data[i]
+		var has_col := false
+		for e in r.get("entities", []):
+			if e["type"] == "berry" or e["type"] == "cassette":
+				has_col = true
+				break
+		out.append({
+			"id": String(r.get("room_id", "room_%d" % i)),
+			"index": i,
+			"name": String(r.get("name", "")),
+			"area": int(r.get("area", 1)),
+			"landmark_id": int(r.get("landmark_id", 0)),
+			"kind": String(r.get("kind", "main")),
+			"beat": String(r.get("beat", "develop")),
+			"has_collectible": has_col
+		})
+	return out
+
+func level_hook_goto(room_id_or_idx, reset_session: bool = true) -> void:
+	if reset_session:
+		reset_session_state(true)
+	mode = "playing"
+	is_fresh_story_run = false
+	_pending_intro_cutscene = false
+	cutscene_on_finish = Callable()
+	_end_camera_cutscene()
+	close_dialog()
+	transition_state = "none"
+	transition_alpha = 0.0
+	pending_transition_action = Callable()
+	freeze_timer = 0.0
+	jump_buffer_timer = 0.0
+	dash_buffer_timer = 0.0
+	_prev_actions.clear()
+	_pending_presses.clear()
+	test_keys_override = []
+	if room_id_or_idx is String:
+		load_room_by_id(room_id_or_idx, "default", 0, false, 0.0, "")
+	else:
+		load_room(int(room_id_or_idx), false)
+	player.state = "normal"
+
+func _room_berry_collected_or_following(target_room_id: String = "") -> bool:
+	var rid := target_room_id if target_room_id != "" else current_room_id
+	if room_id_to_index.has(rid):
+		var rdata: Dictionary = rooms_data[int(room_id_to_index[rid])]
+		for ed in rdata.get("entities", []):
+			var et := String(ed.get("type", ""))
+			if et == "berry":
+				var bid := String(ed.get("id", ""))
+				if session_berries.has(bid):
+					return true
+				for e in entities:
+					if e is GE.Strawberry and e.id == bid and (e.state == "following" or e.state == "collected"):
+						return true
+			elif et == "cassette":
+				var cid := String(ed.get("id", ""))
+				if session_cassettes.has(cid):
+					return true
+				for e in entities:
+					if e is GE.Cassette and e.id == cid and e.collected:
+						return true
+		return false
+	for e in entities:
+		if e is GE.Strawberry and (e.state == "following" or e.state == "collected" or session_berries.has(e.id)):
+			return true
+	return false
+
+func level_hook_state(saved_deaths: int = -1, start_room_id: String = "") -> Dictionary:
+	var dead_now: bool = (player.state == "dead") or (saved_deaths >= 0 and run_deaths > saved_deaths)
+	var exited: bool = (not dead_now) and ((transition_state == "closing") or (start_room_id != "" and current_room_id != start_room_id))
+	var victory_now: bool = (mode == "victory") or (cutscene_active and cutscene_id == "summit_victory")
+	var done_now: bool = victory_now or exited
+	var check_rid := start_room_id if start_room_id != "" else current_room_id
+	var is_opt := false
+	if room_id_to_index.has(check_rid):
+		is_opt = (String(rooms_data[int(room_id_to_index[check_rid])].get("kind", "main")) == "optional")
+	var has_col := _room_berry_collected_or_following(check_rid)
+	if is_opt and exited:
+		done_now = has_col
+	return {
+		"x": float(player.x) + float(player.w) * 0.5,
+		"y": float(player.y) + float(player.h) * 0.5,
+		"vx": player.vx,
+		"vy": player.vy,
+		"onGround": player.on_ground and player.vy >= 0.0,
+		"dead": dead_now,
+		"done": done_now,
+		"room": room_index,
+		"room_id": current_room_id,
+		"finished": (mode == "victory"),
+		"holding_collectible": has_col
+	}
 
 func _format_time(sec: float) -> String:
 	var mins := floori(sec / 60.0)
@@ -1684,6 +2219,8 @@ func _migrate_save_data(raw: Dictionary) -> Dictionary:
 	var migrated := {
 		"save_version": C.SAVE_FORMAT_VERSION,
 		"berries": raw.get("berries", []),
+		"cassettes": raw.get("cassettes", []),
+		"visited_rooms": raw.get("visited_rooms", []),
 		"best_time": raw.get("best_time", null),
 		"total_deaths": int(raw.get("total_deaths", 0)),
 		"last_room": int(raw.get("last_room", 0)),

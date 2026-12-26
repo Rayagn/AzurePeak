@@ -50,10 +50,10 @@ class SolidEntity extends RefCounted:
 			for a in actors:
 				if C.rects_overlap(x, y, w, h, a.x, a.y, a.w, a.h):
 					var push: int = (x + w - a.x) if mx > 0 else (x - (a.x + a.w))
-					a.move_x(float(push), world, func(_dir, _hit): a.on_squish(game); return false)
+					a.move_x_exact(push, world, func(_dir, _hit): a.on_squish(game); return false)
 					a.set_lift_boost(lift_vx, lift_vy, game.phys)
 				elif riding.has(a):
-					a.move_x(float(mx), world, Callable())
+					a.move_x_exact(mx, world, Callable())
 					a.set_lift_boost(lift_vx, lift_vy, game.phys)
 
 		if my != 0:
@@ -62,10 +62,10 @@ class SolidEntity extends RefCounted:
 			for a in actors:
 				if C.rects_overlap(x, y, w, h, a.x, a.y, a.w, a.h):
 					var push_y: int = (y + h - a.y) if my > 0 else (y - (a.y + a.h))
-					a.move_y(float(push_y), world, func(_dir, _hit): a.on_squish(game); return false, true)
+					a.move_y_exact(push_y, world, func(_dir, _hit): a.on_squish(game); return false, true)
 					a.set_lift_boost(lift_vx, lift_vy, game.phys)
 				elif riding.has(a):
-					a.move_y(float(my), world, Callable(), true)
+					a.move_y_exact(my, world, Callable(), true)
 					a.set_lift_boost(lift_vx, lift_vy, game.phys)
 
 		collidable = true
@@ -387,11 +387,26 @@ class FallingBlock extends SolidEntity:
 class DashBlock extends SolidEntity:
 	var kind: String = "dashblock"
 	var broken: bool = false
+	var persist_key: String = ""
+	var persistent: bool = true
+	var unlock_flag: String = ""
 
-	func _init(tx: int, ty: int, w_tiles: int = 2, h_tiles: int = 2) -> void:
+	func _init(tx: int, ty: int, w_tiles: int = 2, h_tiles: int = 2, p_persist_key: String = "", p_persistent: bool = true, p_unlock_flag: String = "") -> void:
 		super._init(tx * C.TILE_SIZE, ty * C.TILE_SIZE, maxi(1, w_tiles) * C.TILE_SIZE, maxi(1, h_tiles) * C.TILE_SIZE)
+		persist_key = p_persist_key
+		persistent = p_persistent
+		unlock_flag = p_unlock_flag
+
+	func apply_session_state(game) -> void:
+		if persistent and persist_key != "" and game.session_broken_blocks.has(persist_key):
+			broken = true
+			collidable = false
 
 	func reset() -> void:
+		# 会话级持久化：一旦在本次游玩中撞碎，死亡复活与 R 重试绝不重新封死（仅回菜单重进才重置！）
+		if persistent and broken:
+			collidable = false
+			return
 		broken = false
 		collidable = true
 
@@ -400,6 +415,15 @@ class DashBlock extends SolidEntity:
 			return false
 		broken = true
 		collidable = false
+		if persistent and persist_key != "":
+			game.session_broken_blocks[persist_key] = true
+		if unlock_flag != "":
+			game.set_session_flag(unlock_flag, true)
+		# 同帧立即揭开紧邻 1 格内的隐藏暗室遮罩（杜绝碎墙同帧触刺死亡导致遮罩未落盘的竞态！）
+		for e in game.entities:
+			if e is SecretCover and not e.revealed:
+				if C.rects_overlap(x - C.TILE_SIZE, y - C.TILE_SIZE, w + C.TILE_SIZE * 2, h + C.TILE_SIZE * 2, e.x, e.y, e.w, e.h):
+					e.reveal(game, false)
 		game.freeze(0.055)
 		game.shake(3.4, 0.16)
 		game.rumble(0.55, 0.35, 0.16)
@@ -572,6 +596,10 @@ class Strawberry extends RefCounted:
 		winged = p_winged
 		phase = randf() * TAU
 
+	func apply_session_state(game) -> void:
+		if game.session_berries.has(id):
+			state = "collected"
+
 	func reset_for_retry() -> void:
 		if state != "collected":
 			state = "idle"
@@ -625,7 +653,7 @@ class Strawberry extends RefCounted:
 			x = lerpf(x, target_x, minf(1.0, 9.0 * dt))
 			y = lerpf(y, target_y, minf(1.0, 9.0 * dt))
 			var ground_hit: Dictionary = game.world.collide_ground(p.x, p.y, p.w, p.h) if p.on_ground else {}
-			var on_unsafe: bool = (not ground_hit.is_empty() and ground_hit.get("type") == "solid" and ground_hit.get("solid") is CrumbleBlock)
+			var on_unsafe: bool = (not ground_hit.is_empty() and ground_hit.get("type") == "solid" and (ground_hit.get("solid") is CrumbleBlock or ground_hit.get("solid") is FallingBlock))
 			if p.on_ground and not on_unsafe:
 				safe_ground_timer += dt
 				if safe_ground_timer >= 0.16:
@@ -638,6 +666,169 @@ class Strawberry extends RefCounted:
 		if state == "collected" or state == "fleeing":
 			return {}
 		return {"x": x, "y": y, "radius": 24.0, "color": Color("#ff4162"), "energy": 0.65}
+
+
+class Cassette extends RefCounted:
+	# 1:1 原版《蔚蓝》B 面收藏磁带彩蛋（蓝粉双色悬浮磁带 + 旋转带轮 + 霓虹光晕，触碰即刻收录并永久存档！）
+	var kind: String = "cassette"
+	var id: String
+	var home_x: float
+	var home_y: float
+	var x: float
+	var y: float
+	var collected: bool = false
+	var phase: float = 0.0
+	var sparkle_timer: float = 0.0
+
+	func _init(p_id: String, tx: int, ty: int) -> void:
+		id = p_id
+		home_x = tx * C.TILE_SIZE + 4.0
+		home_y = ty * C.TILE_SIZE + 4.0
+		x = home_x
+		y = home_y
+		phase = randf() * TAU
+
+	func apply_session_state(game) -> void:
+		if game.session_cassettes.has(id):
+			collected = true
+
+	func update(dt: float, game) -> void:
+		phase += dt * 3.8
+		if collected:
+			return
+		x = home_x
+		y = home_y + sin(phase) * 2.5
+		sparkle_timer -= dt
+		if sparkle_timer <= 0.0:
+			sparkle_timer = 0.28
+			var col := Color("#2cb6ff") if (int(floor(phase * 2.0)) % 2 == 0) else Color("#ff4fd8")
+			game.emit_sparkle(x + randf_range(-5.0, 5.0), y + randf_range(-3.0, 3.0), col)
+		var p = game.player
+		if p.state == "dead" or p.state == "respawn":
+			return
+		if C.rects_overlap(p.x, p.y, p.w, p.h, x - 7.0, y - 6.0, 14.0, 12.0):
+			collected = true
+			game.collect_cassette(id, x, y)
+
+	func get_light() -> Dictionary:
+		if collected:
+			return {}
+		var pulse := 0.5 + 0.5 * sin(phase * 1.6)
+		var col := Color("#2cb6ff").lerp(Color("#ff4fd8"), pulse)
+		return {"x": x, "y": y, "radius": 34.0, "color": col, "energy": 0.85}
+
+	func get_debug_rect() -> Dictionary:
+		if collected:
+			return {}
+		return {"rect": Rect2(x - 7.0, y - 5.0, 14.0, 10.0), "color": Color("#ff4fd8")}
+
+
+class CassetteBlock extends SolidEntity:
+	# 1:1 原版《蔚蓝》磁带房蓝粉交替节拍砖块 (CassetteBlock.cs)：
+	# - color_index 0 = 电光蓝 (#3294eb)，1 = 霓虹粉 (#eb3488)，严格按 100 BPM 节拍交替实体化/虚化
+	# - 原版宽容防夹死机制：实体化瞬间若与主角重叠，顶沿 <=4px 自动温柔托起，否则保持虚化等待主角离开后才落锁，绝不冤死！
+	var kind: String = "cassette_block"
+	var color_index: int = 0
+	var active: bool = false
+	var blocked: bool = false
+	var flash_timer: float = 0.0
+	var pulse_y: float = 0.0
+	var warn_blink: bool = false
+
+	func _init(tx: int, ty: int, w_tiles: int, h_tiles: int, p_color_index: int = 0) -> void:
+		super._init(tx * C.TILE_SIZE, ty * C.TILE_SIZE, maxi(1, w_tiles) * C.TILE_SIZE, maxi(1, h_tiles) * C.TILE_SIZE)
+		color_index = p_color_index % 2
+		active = (color_index == 0)
+		collidable = active
+
+	func reset() -> void:
+		active = (color_index == 0)
+		blocked = false
+		collidable = active
+		flash_timer = 0.0
+		pulse_y = 0.0
+		warn_blink = false
+
+	func _try_activate(game) -> void:
+		var p = game.player if game != null else null
+		if p != null and p.state != "dead" and p.state != "respawn" and C.rects_overlap(x, y, w, h, p.x, p.y, p.w, p.h):
+			if p.y + p.h <= y + 4 and p.vy >= -20.0 and game.world.collide_solid(p.x, y - p.h, p.w, p.h, self).is_empty():
+				p.y = y - p.h
+				p.y_rem = 0.0
+				blocked = false
+				collidable = true
+			else:
+				blocked = true
+				collidable = false
+		else:
+			blocked = false
+			collidable = true
+
+	func sync_immediate(active_idx: int, step8: int, game) -> void:
+		var want_active: bool = (color_index == active_idx)
+		active = want_active
+		warn_blink = (want_active and step8 >= 5)
+		flash_timer = 0.0
+		pulse_y = 0.0
+		if want_active:
+			_try_activate(game)
+		else:
+			blocked = false
+			collidable = false
+
+	func on_beat_step(active_idx: int, step8: int, game) -> void:
+		var want_active: bool = (color_index == active_idx)
+		warn_blink = (want_active and step8 >= 5)
+		if step8 == 0:
+			if want_active and not active:
+				active = true
+				flash_timer = 0.16
+				pulse_y = -2.2
+				_try_activate(game)
+			elif not want_active and active:
+				active = false
+				blocked = false
+				collidable = false
+				pulse_y = 1.4
+		elif want_active:
+			if step8 == 5:
+				pulse_y = -0.8
+			elif step8 == 6:
+				pulse_y = -1.2
+			elif step8 == 7:
+				pulse_y = -1.6
+		elif step8 == 7:
+			# 即将实体的虚线砖块在第 7 拍微弹蓄力，提示下一帧立刻实体化！
+			pulse_y = -0.8
+
+	func update(dt: float, game) -> void:
+		if flash_timer > 0.0:
+			flash_timer = maxf(0.0, flash_timer - dt)
+		pulse_y = C.approach(pulse_y, 0.0, 14.0 * dt)
+		if active and blocked:
+			var p = game.player
+			if p == null or p.state == "dead" or p.state == "respawn" or not C.rects_overlap(x, y, w, h, p.x, p.y, p.w, p.h):
+				blocked = false
+				collidable = true
+				flash_timer = 0.10
+		collidable = (active and not blocked)
+
+	func get_light() -> Dictionary:
+		if not collidable:
+			return {}
+		var col := Color("#36b4ff") if color_index == 0 else Color("#ff47a8")
+		return {
+			"x": x + w * 0.5,
+			"y": y + h * 0.5,
+			"radius": maxf(30.0, maxf(float(w), float(h)) * 0.85),
+			"color": col,
+			"energy": 0.92 if flash_timer > 0.0 else 0.58
+		}
+
+	func get_debug_rect() -> Dictionary:
+		if not collidable:
+			return {}
+		return {"rect": Rect2(x, y, w, h), "color": Color("#49aaf0") if color_index == 0 else Color("#f2388f")}
 
 
 class Signpost extends RefCounted:
@@ -940,16 +1131,23 @@ class TouchSwitch extends RefCounted:
 	var cy: float
 	var activated: bool = false
 	var locked_by_checkpoint: bool = false
+	var persist_flag: String = ""
 	var flash_timer: float = 0.0
 	var phase: float = 0.0
 
-	func _init(tx: int, ty: int) -> void:
+	func _init(tx: int, ty: int, p_persist_flag: String = "") -> void:
 		cx = tx * C.TILE_SIZE + 4.0
 		cy = ty * C.TILE_SIZE + 4.0
+		persist_flag = p_persist_flag
 		phase = randf() * TAU
 
+	func apply_session_state(game) -> void:
+		if persist_flag != "" and game.has_session_flag(persist_flag):
+			activated = true
+			locked_by_checkpoint = true
+
 	func reset() -> void:
-		if locked_by_checkpoint:
+		if locked_by_checkpoint or (persist_flag != "" and activated):
 			activated = true
 			flash_timer = 0.0
 			return
@@ -968,6 +1166,8 @@ class TouchSwitch extends RefCounted:
 		if C.rects_overlap(p.x, p.y, p.w, p.h, cx - 7.0, cy - 7.0, 14.0, 14.0):
 			activated = true
 			flash_timer = 0.35
+			if persist_flag != "":
+				game.set_session_flag(persist_flag, true)
 			game.on_touch_switch_activated(self)
 
 	func get_light(time: float) -> Dictionary:
@@ -990,16 +1190,25 @@ class SwitchGate extends SolidEntity:
 	var target_y: int
 	var state: String = "idle" # "idle" | "shaking" | "moving" | "open"
 	var locked_by_checkpoint: bool = false
+	var require_flag: String = ""
 	var timer: float = 0.0
 	var shake_x: float = 0.0
 	var shake_y: float = 0.0
 
-	func _init(tx: int, ty: int, w_tiles: int, h_tiles: int, ttx: int, tty: int) -> void:
+	func _init(tx: int, ty: int, w_tiles: int, h_tiles: int, ttx: int, tty: int, p_require_flag: String = "") -> void:
 		super._init(tx * C.TILE_SIZE, ty * C.TILE_SIZE, maxi(1, w_tiles) * C.TILE_SIZE, maxi(1, h_tiles) * C.TILE_SIZE)
 		start_x = x
 		start_y = y
 		target_x = ttx * C.TILE_SIZE
 		target_y = tty * C.TILE_SIZE
+		require_flag = p_require_flag
+
+	func apply_session_state(game) -> void:
+		if require_flag != "" and game.has_session_flag(require_flag):
+			x = target_x
+			y = target_y
+			state = "open"
+			locked_by_checkpoint = true
 
 	func reset() -> void:
 		if locked_by_checkpoint:
@@ -1070,3 +1279,74 @@ class SwitchGate extends SolidEntity:
 
 	func get_debug_rect() -> Dictionary:
 		return {"rect": Rect2(x, y, w, h), "color": Color("#5cffbf") if state == "open" else Color("#ff8f5c")}
+
+
+class SecretCover extends RefCounted:
+	# 1:1 致敬原版 Celeste FakeTiles / CoverupWall：
+	# 平时用同款前景石墙无缝遮蔽整个隐藏密室（连草莓与内部灯光一并隐藏），
+	# 一旦撞碎相邻 DashBlock 或玩家踏入隐藏区域，遮罩丝滑淡出并奏响探索发现音效；
+	# 本次游玩会话内永久保持已揭开（死亡复活/R重试/跨房往返均不重藏，仅回菜单重开才重置）！
+	var kind: String = "secret_cover"
+	var tx: int
+	var ty: int
+	var tw: int
+	var th: int
+	var x: int
+	var y: int
+	var w: int
+	var h: int
+	var revealed: bool = false
+	var alpha: float = 1.0
+	var persist_key: String = ""
+	var persistent: bool = true
+
+	func _init(p_tx: int, p_ty: int, p_w: int, p_h: int, p_persist_key: String = "", p_persistent: bool = true) -> void:
+		tx = p_tx; ty = p_ty; tw = p_w; th = p_h
+		x = tx * C.TILE_SIZE
+		y = ty * C.TILE_SIZE
+		w = tw * C.TILE_SIZE
+		h = th * C.TILE_SIZE
+		persist_key = p_persist_key
+		persistent = p_persistent
+
+	func apply_session_state(game) -> void:
+		if persistent and persist_key != "" and game.session_revealed_secrets.has(persist_key):
+			reveal(game, true)
+
+	func reset() -> void:
+		if persistent and revealed:
+			alpha = 0.0
+			return
+		revealed = false
+		alpha = 1.0
+
+	func contains_point(px: float, py: float) -> bool:
+		return px >= float(x) and px <= float(x + w) and py >= float(y) and py <= float(y + h)
+
+	func reveal(game, instant: bool = false) -> void:
+		if revealed:
+			if instant:
+				alpha = 0.0
+			return
+		revealed = true
+		if persistent and persist_key != "" and game != null:
+			game.session_revealed_secrets[persist_key] = true
+		if instant:
+			alpha = 0.0
+		elif game != null and game.audio:
+			game.audio.play_sfx("ui_toggle_on", 0.01, -2.0)
+
+	func update(dt: float, game) -> void:
+		if not revealed:
+			var p = game.player
+			if p.state != "dead" and C.rects_overlap(p.x, p.y, p.w, p.h, x, y, w, h):
+				reveal(game, false)
+			else:
+				# 若与本隐藏室紧邻（1 格内）的任意 DashBlock 被玩家撞碎，立即同步揭开密室！
+				for e in game.entities:
+					if e is DashBlock and e.broken:
+						if C.rects_overlap(e.x - C.TILE_SIZE, e.y - C.TILE_SIZE, e.w + C.TILE_SIZE * 2, e.h + C.TILE_SIZE * 2, x, y, w, h):
+							reveal(game, false)
+							break
+		if revealed and alpha > 0.0:
+			alpha = maxf(0.0, alpha - dt * 2.8)

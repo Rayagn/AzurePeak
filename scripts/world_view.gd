@@ -108,9 +108,10 @@ func sync_live_wind(wind_x: float) -> void:
 			pm.gravity = Vector3(wind_x * 1.15, 6.0, 0.0)
 
 # 静态离线烘焙任意大尺寸房间背景建筑墙层与前景实心层 — 全原生 C++ fill_rect/blit_rect + 按房缓存（零切房卡顿！）
-func bake_room_tiles(world, room_theme: String, room_id: int = -1) -> void:
-	if room_id >= 0 and _room_tile_cache.has(room_id):
-		var cached: Dictionary = _room_tile_cache[room_id]
+func bake_room_tiles(world, room_theme: String, room_key = -1) -> void:
+	var has_key: bool = (room_key is String and room_key != "") or (room_key is int and room_key >= 0)
+	if has_key and _room_tile_cache.has(room_key):
+		var cached: Dictionary = _room_tile_cache[room_key]
 		_bg_tile_tex = cached["bg"]
 		_fg_tile_tex = cached["fg"]
 		return
@@ -264,8 +265,8 @@ func bake_room_tiles(world, room_theme: String, room_id: int = -1) -> void:
 
 	_bg_tile_tex = ImageTexture.create_from_image(bg_img)
 	_fg_tile_tex = ImageTexture.create_from_image(fg_img)
-	if room_id >= 0:
-		_room_tile_cache[room_id] = {"bg": _bg_tile_tex, "fg": _fg_tile_tex}
+	if has_key:
+		_room_tile_cache[room_key] = {"bg": _bg_tile_tex, "fg": _fg_tile_tex}
 
 func _fill_rect_img(img: Image, x0: int, y0: int, w: int, h: int, col: Color) -> void:
 	var x1 := mini(img.get_width(), x0 + w)
@@ -342,18 +343,30 @@ func sync_dynamic_lights(time: float) -> void:
 		elif k == "info_booth":
 			lights.append({"x": prop["tx"] * ts + 12.0, "y": prop["ty"] * ts - 16.0, "radius": 34.0, "color": Color("#5fa5ff"), "energy": 0.65})
 		elif k == "neon_sign":
-			if sin(time * 13.0 + prop["tx"]) * sin(time * 3.7) > -0.55:
-				lights.append({"x": prop["tx"] * ts + 10.0, "y": prop["ty"] * ts + 4.0, "radius": 32.0, "color": prop.get("color", Color("#ff5c93")), "energy": 0.72})
+			var nc: Color = prop.get("color", Color("#ff5c93"))
+			if game.cassette_has_blocks:
+				var is_blue_sign: bool = nc.b > nc.r
+				var on_beat: bool = (is_blue_sign and game.cassette_active_idx == 0) or ((not is_blue_sign) and game.cassette_active_idx == 1)
+				var beat_e: float = (0.95 + game.cassette_swap_flash * 0.35) if on_beat else 0.20
+				lights.append({"x": prop["tx"] * ts + 10.0, "y": prop["ty"] * ts + 4.0, "radius": 44.0 if on_beat else 22.0, "color": nc, "energy": beat_e})
+			elif sin(time * 13.0 + prop["tx"]) * sin(time * 3.7) > -0.55:
+				lights.append({"x": prop["tx"] * ts + 10.0, "y": prop["ty"] * ts + 4.0, "radius": 32.0, "color": nc, "energy": 0.72})
 		elif k == "traffic_pole":
 			if sin(time * 2.4 + prop["tx"]) > 0.15:
 				lights.append({"x": prop["tx"] * ts + 4.0, "y": prop["ty"] * ts - 18.0, "radius": 22.0, "color": Color("#ffc846"), "energy": 0.62})
 
-	# 实体光晕
+	# 实体光晕（未揭开的隐藏密室内的光源严格屏蔽，绝不提前穿帮泄光！）
 	for e in game.entities:
 		if e.has_method("get_light"):
 			var ld: Dictionary = e.get_light(time) if (e is GE.Campfire or e is GE.SummitMonument or e is GE.Checkpoint or e is GE.TouchSwitch) else e.get_light()
 			if not ld.is_empty():
-				lights.append(ld)
+				var hidden_light := false
+				for sc in game.entities:
+					if sc is GE.SecretCover and (not sc.revealed) and sc.contains_point(float(ld["x"]), float(ld["y"])):
+						hidden_light = true
+						break
+				if not hidden_light:
+					lights.append(ld)
 
 	# 仅分配当前视口内可见的动态光源（支持大地图任意数量灯火！）
 	var visible_lights: Array = []
@@ -436,15 +449,25 @@ func _draw() -> void:
 	if game.player.state != "respawn" and (game.player.state != "dead" or game.player.death_hit_timer > 0.0):
 		_draw_player(game.player, time)
 
+	# 8.2 原版 Celeste 隐藏密室前景石墙遮罩（未探索时完整伪装为实心岩墙，撞破暗墙或踏入瞬间丝滑淡出！）
+	_draw_secret_covers()
+
 	# 8.5 原版 1:1 像素级 Celeste DeathEffect（320x180 锐利像素圆球 + 白/发色交替高频频闪！）
 	_draw_death_orbs()
 
 	# 9. 像素粒子（融合官方 dust_0..4 & particle-star）
 	_draw_pixel_particles()
 
-	# 10. 风雪拖尾线
+	# 10. 风雪拖尾线 + 磁带房全屏节拍霓虹脉冲边框
 	draw_set_transform(Vector2(ox, oy), 0.0, Vector2.ONE)
 	_draw_wind_streaks(time, wind_x, theme)
+	if game.cassette_has_blocks:
+		var pulse_c := Color("#36b4ff") if int(game.cassette_active_idx) == 0 else Color("#ff47a8")
+		var edge_a: float = 0.08 + float(game.cassette_swap_flash) * 0.24
+		draw_rect(Rect2(0, 0, C.VIEW_W, 2), Color(pulse_c.r, pulse_c.g, pulse_c.b, edge_a))
+		draw_rect(Rect2(0, C.VIEW_H - 2, C.VIEW_W, 2), Color(pulse_c.r, pulse_c.g, pulse_c.b, edge_a))
+		draw_rect(Rect2(0, 0, 2, C.VIEW_H), Color(pulse_c.r, pulse_c.g, pulse_c.b, edge_a * 0.7))
+		draw_rect(Rect2(C.VIEW_W - 2, 0, 2, C.VIEW_H), Color(pulse_c.r, pulse_c.g, pulse_c.b, edge_a * 0.7))
 
 func _draw_background(time: float, room_idx: int, theme: String, wind_x: float, cam_x: float, cam_y: float) -> void:
 	var W := float(C.VIEW_W)
@@ -606,14 +629,22 @@ func _draw_prop(prop: Dictionary, time: float) -> void:
 			draw_rect(Rect2(x + 1, y + 5, 11, 2), Color.WHITE)
 			draw_rect(Rect2(x + 22, y + 5, 9, 2), Color.WHITE)
 		"neon_sign":
-			var flick := sin(time * 13.0 + prop["tx"]) * sin(time * 3.7) > -0.55
+			var base_nc: Color = prop.get("color", Color("#ff5c93"))
+			var flick: bool
+			if game.cassette_has_blocks:
+				var is_blue_sign: bool = base_nc.b > base_nc.r
+				flick = (is_blue_sign and game.cassette_active_idx == 0) or ((not is_blue_sign) and game.cassette_active_idx == 1)
+			else:
+				flick = sin(time * 13.0 + prop["tx"]) * sin(time * 3.7) > -0.55
 			draw_rect(Rect2(x - 1, y - 1, 22, 11), Color("#0c0914"))
 			draw_rect(Rect2(x, y, 20, 9), Color("#1b1d33"))
 			draw_rect(Rect2(x, y, 20, 1), Color("#3c4566"))
 			draw_rect(Rect2(x, y + 8, 20, 1), Color("#3c4566"))
-			draw_rect(Rect2(x, y - 1, 16, 1), Color("#5fcde4"))
-			draw_rect(Rect2(x, y - 2, 15, 1), Color.WHITE)
-			var col: Color = prop.get("color", Color("#ff5c93")) if flick else Color("#45283c")
+			if bool(prop.get("snow", true)):
+				draw_rect(Rect2(x, y - 1, 16, 1), Color("#5fcde4"))
+				draw_rect(Rect2(x, y - 2, 15, 1), Color.WHITE)
+			var dim_col := Color(base_nc.r * 0.25, base_nc.g * 0.25, base_nc.b * 0.30, 1.0)
+			var col: Color = (base_nc.lerp(Color.WHITE, game.cassette_swap_flash * 0.45) if game.cassette_has_blocks else base_nc) if flick else dim_col
 			draw_rect(Rect2(x + 2, y + 2, 3, 1), col)
 			draw_rect(Rect2(x + 2, y + 2, 1, 5), col)
 			draw_rect(Rect2(x + 2, y + 6, 3, 1), col)
@@ -731,17 +762,65 @@ func _draw_prop(prop: Dictionary, time: float) -> void:
 			draw_rect(Rect2(x + 4, y - 6, 5, 3), bc)
 			draw_rect(Rect2(x + 8, y - 5 + wave, 3, 2), bc)
 
-func _draw_exit_hint(time: float) -> void:
-	var h = game.room.get("exit_hint", null)
-	if h == null:
-		return
+func _draw_secret_covers() -> void:
+	var ts := C.TILE_SIZE
+	var world = game.world
+	var is_summit: bool = (game.room.get("theme", "snow") == "summit")
+	var core_base := Color("#170d21") if is_summit else Color("#0f0e1c")
+	var fleck_base := Color("#382245") if is_summit else Color("#2b2d47")
+	for e in game.entities:
+		if not (e is GE.SecretCover) or e.alpha <= 0.01:
+			continue
+		var a: float = e.alpha
+		var core_col := Color(core_base.r, core_base.g, core_base.b, a)
+		var fleck_col := Color(fleck_base.r, fleck_base.g, fleck_base.b, a)
+		var rx := float(e.x)
+		var ry := float(e.y)
+		var rw := float(e.w)
+		var rh := float(e.h)
+		# 与周围实心岩墙深核 (=) 100% 同色无缝融合（彻底遮蔽内部草莓、窗户、雪面与陷阱，直到撞碎暗墙或踏入才丝滑揭幕！）
+		draw_rect(Rect2(rx, ry, rw, rh), core_col)
+		# 逐边检查相邻实心墙体：向内壁接缝自然延展 3~4px 盖住内部轮廓线与积雪，让未探索密室浑然一体如整块巨岩！
+		if world:
+			for dx in range(e.tw):
+				var gx: int = e.tx + dx
+				var px := rx + float(dx * ts)
+				# 顶部接实心岩顶：上延 3px 盖住顶壁底边黑线/冰柱（不触及顶壁上表面积雪）
+				if e.ty > 0 and world.is_tile_solid_at(gx, e.ty - 1):
+					draw_rect(Rect2(px, ry - 3.0, float(ts), 3.0), core_col)
+				# 底部接实心岩地：下延 4px 盖住密室内部地面积雪（不触及下壁底边轮廓）
+				var bot_y: int = e.ty + e.th
+				if bot_y < world.rows and world.is_tile_solid_at(gx, bot_y):
+					draw_rect(Rect2(px, ry + rh, float(ts), 4.0), core_col)
+			for dy in range(e.th):
+				var gy: int = e.ty + dy
+				var py := ry + float(dy * ts)
+				if e.tx > 0 and world.is_tile_solid_at(e.tx - 1, gy):
+					draw_rect(Rect2(rx - 3.0, py, 3.0, float(ts)), core_col)
+				var r_x: int = e.tx + e.tw
+				if r_x < world.cols and world.is_tile_solid_at(r_x, gy):
+					draw_rect(Rect2(rx + rw, py, 3.0, float(ts)), core_col)
+		# 与实心岩墙深核完全一致的稀疏石块纹理点缀
+		for dy in range(e.th):
+			var py := ry + float(dy * ts)
+			for dx in range(e.tw):
+				var px := rx + float(dx * ts)
+				var hsh: int = (((e.tx + dx) * 73856093) ^ ((e.ty + dy) * 19349663)) & 31
+				if hsh < 4:
+					draw_rect(Rect2(px + float(hsh % 3), py + 2.0, 4.0, 3.0), fleck_col)
+
+func _draw_single_exit_arrow(tx_i: int, ty_i: int, dir: String, time: float) -> void:
+	var x := tx_i * C.TILE_SIZE + 4
+	var y := ty_i * C.TILE_SIZE + 4
+	# 若指引箭头位于未揭开的隐藏暗室遮罩内，自动隐藏绝不剧透！
+	for sc in game.entities:
+		if sc is GE.SecretCover and (not sc.revealed) and sc.contains_point(float(x), float(y)):
+			return
 	var pulse := 0.65 + 0.35 * sin(time * 4.8)
-	var x := int(h["tx"]) * C.TILE_SIZE + 4
-	var y := int(h["ty"]) * C.TILE_SIZE + 4
 	var bob := roundi(sin(time * 5.0) * 1.5)
 	var dark := Color(0.047, 0.035, 0.078, pulse)
 	var bright := Color(0.62, 0.94, 1.0, pulse)
-	if h["dir"] == "up":
+	if dir == "up":
 		draw_rect(Rect2(x - 1, y - 4 + bob, 4, 2), dark)
 		draw_rect(Rect2(x - 3, y - 2 + bob, 8, 3), dark)
 		draw_rect(Rect2(x - 1, y + bob, 4, 4), dark)
@@ -749,6 +828,22 @@ func _draw_exit_hint(time: float) -> void:
 		draw_rect(Rect2(x - 1, y - 2 + bob, 4, 1), bright)
 		draw_rect(Rect2(x - 2, y - 1 + bob, 6, 1), bright)
 		draw_rect(Rect2(x, y + bob, 2, 3), bright)
+	elif dir == "down":
+		draw_rect(Rect2(x - 1, y - 4 + bob, 4, 4), dark)
+		draw_rect(Rect2(x - 3, y - 1 + bob, 8, 3), dark)
+		draw_rect(Rect2(x - 1, y + 2 + bob, 4, 2), dark)
+		draw_rect(Rect2(x, y - 3 + bob, 2, 3), bright)
+		draw_rect(Rect2(x - 2, y + bob, 6, 1), bright)
+		draw_rect(Rect2(x - 1, y + 1 + bob, 4, 1), bright)
+		draw_rect(Rect2(x, y + 2 + bob, 2, 1), bright)
+	elif dir == "left":
+		draw_rect(Rect2(x - 4 - bob, y - 1, 2, 4), dark)
+		draw_rect(Rect2(x - 3 - bob, y - 3, 4, 8), dark)
+		draw_rect(Rect2(x - 1 - bob, y - 1, 5, 4), dark)
+		draw_rect(Rect2(x - 3 - bob, y, 1, 2), bright)
+		draw_rect(Rect2(x - 2 - bob, y - 1, 1, 4), bright)
+		draw_rect(Rect2(x - 1 - bob, y - 2, 1, 6), bright)
+		draw_rect(Rect2(x - bob, y, 3, 2), bright)
 	else:
 		draw_rect(Rect2(x - 4 + bob, y - 1, 5, 4), dark)
 		draw_rect(Rect2(x - 1 + bob, y - 3, 4, 8), dark)
@@ -757,6 +852,19 @@ func _draw_exit_hint(time: float) -> void:
 		draw_rect(Rect2(x + 1 + bob, y - 1, 1, 4), bright)
 		draw_rect(Rect2(x + bob, y - 2, 1, 6), bright)
 		draw_rect(Rect2(x - 3 + bob, y, 3, 2), bright)
+
+func _draw_exit_hint(time: float) -> void:
+	var drew_any := false
+	var exits_arr = game.room.get("exits", [])
+	if exits_arr is Array and not exits_arr.is_empty():
+		for ex in exits_arr:
+			if bool(ex.get("show_hint", false)):
+				_draw_single_exit_arrow(int(ex.get("hint_tx", 0)), int(ex.get("hint_ty", 0)), String(ex.get("hint_dir", ex.get("edge", "right"))), time)
+				drew_any = true
+	if not drew_any:
+		var h = game.room.get("exit_hint", null)
+		if h != null:
+			_draw_single_exit_arrow(int(h["tx"]), int(h["ty"]), String(h["dir"]), time)
 
 func _draw_spike_strip(lx: float, ly: float, length_tiles: float, dir: String, is_summit: bool) -> void:
 	var x := roundi(lx)
@@ -867,6 +975,33 @@ func _draw_entity_under(e, time: float) -> void:
 		var cog_tex: ImageTexture = art.zip_cog_frames[cog_idx]
 		draw_texture(cog_tex, Vector2(sx - 5, sy - 5))
 		draw_texture(cog_tex, Vector2(tx - 5, ty - 5))
+	elif e is GE.CassetteBlock:
+		# 虚化 / 阻塞状态的蓝粉节拍砖块在底层绘制半透明虚线框，第 5/6/7 拍渐亮蓄力清晰预告下一拍落脚点！
+		if not e.collidable:
+			var dx: int = e.x
+			var dy: int = e.y + roundi(e.pulse_y)
+			var w: int = e.w
+			var h: int = e.h
+			var is_blue: bool = (e.color_index == 0)
+			var step8: int = game.cassette_step_in_phase
+			var pre_lvl: float = 0.0 if (e.active or step8 < 5) else (0.35 if step8 == 5 else (0.65 if step8 == 6 else 1.0))
+			var base_c := Color("#3da6ff") if is_blue else Color("#ff4aa6")
+			var fill_a: float = 0.28 if e.blocked else (0.10 + pre_lvl * 0.20)
+			var rim_a: float = 0.92 if e.blocked else (0.46 + pre_lvl * 0.48)
+			draw_rect(Rect2(dx + 1, dy + 1, w - 2, h - 2), Color(base_c.r, base_c.g, base_c.b, fill_a))
+			var rim_c := base_c.lerp(Color.WHITE, pre_lvl * 0.35)
+			rim_c.a = rim_a
+			# 四周 2px 间断像素虚线框 + 四角铆钉标识
+			for px in range(dx, dx + w, 4):
+				var seg := mini(2, dx + w - px)
+				draw_rect(Rect2(px, dy, seg, 1), rim_c)
+				draw_rect(Rect2(px, dy + h - 1, seg, 1), rim_c)
+			for py in range(dy, dy + h, 4):
+				var seg := mini(2, dy + h - py)
+				draw_rect(Rect2(dx, py, 1, seg), rim_c)
+				draw_rect(Rect2(dx + w - 1, py, 1, seg), rim_c)
+			for cpt in [[dx + 2, dy + 2], [dx + w - 3, dy + 2], [dx + 2, dy + h - 3], [dx + w - 3, dy + h - 3]]:
+				draw_rect(Rect2(cpt[0], cpt[1], 1, 1), Color(1.0, 1.0, 1.0, rim_a * 0.85))
 	elif e is GE.Signpost:
 		var x: int = e.x
 		var y: int = e.y
@@ -1149,15 +1284,38 @@ func _draw_entity(e, time: float, is_summit: bool) -> void:
 				var exp_u: bool = (r == 0) and not game.world.is_tile_solid_at(tx, ty - 1)
 				var exp_d: bool = (r == rows - 1) and not game.world.is_tile_solid_at(tx, ty + 1)
 				if exp_l:
-					draw_rect(Rect2(bx, by, 1, ts), Color("#0a0812"))
-					draw_rect(Rect2(bx + 1, by, 1, ts), Color("#6a729e"))
+					var left_secret := false
+					for sc in game.entities:
+						if sc is GE.SecretCover and sc.alpha > 0.5 and sc.contains_point(float(bx - 4), float(by + 4)):
+							left_secret = true; break
+					if not left_secret:
+						draw_rect(Rect2(bx, by, 1, ts), Color("#0a0812"))
+						draw_rect(Rect2(bx + 1, by, 1, ts), Color("#6a729e"))
 				if exp_r:
-					draw_rect(Rect2(bx + ts - 1, by, 1, ts), Color("#0a0812"))
+					var right_secret := false
+					for sc in game.entities:
+						if sc is GE.SecretCover and sc.alpha > 0.5 and sc.contains_point(float(bx + ts + 4), float(by + 4)):
+							right_secret = true; break
+					if not right_secret:
+						draw_rect(Rect2(bx + ts - 1, by, 1, ts), Color("#0a0812"))
 				if exp_d:
 					draw_rect(Rect2(bx, by + ts - 1, ts, 1), Color("#0a0812"))
+				elif r == rows - 1 and game.world.is_tile_solid_at(tx, ty + 1):
+					# 掩盖下方实心墙顶因静态空洞自动画出的 4px 白色积雪与冰棱，让未打破的暗砖与下墙浑然一体！
+					if tex_w2:
+						draw_texture_rect_region(tex_w2, Rect2(bx, by + ts, ts, 4), Rect2((tx * ts) % 64, ((ty + 1) * ts) % 64, ts, 4))
+						draw_rect(Rect2(bx, by + ts, ts, 4), Color(0.055, 0.059, 0.125, 0.30))
+					else:
+						draw_rect(Rect2(bx, by + ts, ts, 4), Color("#2b2d47"))
 				if exp_u:
-					draw_rect(Rect2(bx, by + 2, ts, 1), Color("#5fcde4"))
-					draw_rect(Rect2(bx, by, ts, 2), Color.WHITE)
+					var under_secret := false
+					for sc in game.entities:
+						if sc is GE.SecretCover and sc.contains_point(float(bx + 4), float(by - 4)):
+							under_secret = true
+							break
+					if not under_secret:
+						draw_rect(Rect2(bx, by + 2, ts, 1), Color("#5fcde4"))
+						draw_rect(Rect2(bx, by, ts, 2), Color.WHITE)
 				# 细微自然的深色岩石裂纹 + 1px 浅石碴边缘（不规则分布，避免大块暗墙出现整齐网格重复感！）
 				var v := (r * 7 + c * 11 + tx * 3 + ty * 5) % 5
 				var crack_dark := Color("#0a0812")
@@ -1286,6 +1444,81 @@ func _draw_entity(e, time: float, is_summit: bool) -> void:
 			elif side == "bottom": _draw_spike_strip(rx, ry + float(h), float(w) / ts, "down", is_summit)
 			elif side == "left": _draw_spike_strip(rx - 5.0, ry, float(h) / ts, "left", is_summit)
 			elif side == "right": _draw_spike_strip(rx + float(w), ry, float(h) / ts, "right", is_summit)
+	elif e is GE.CassetteBlock:
+		if not e.collidable:
+			return
+		# 1:1 原版《蔚蓝》实体化蓝粉节拍砖块：电光蓝/霓虹粉 3D 凸台 + 内部芯片电路纹 + 四角铆钉 + 临换拍闪烁提示！
+		var dx: int = e.x
+		var dy: int = e.y + roundi(e.pulse_y)
+		var w: int = e.w
+		var h: int = e.h
+		var is_blue: bool = (e.color_index == 0)
+		var warn_hi: bool = e.warn_blink and (int(floor(time * 24.0)) % 2 == 0)
+		var flash_hi: bool = e.flash_timer > 0.0
+		var main_c := Color("#2f8ef0") if is_blue else Color("#e62e84")
+		var hi_c := Color("#96ebff") if is_blue else Color("#ffa6d8")
+		var deep_c := Color("#163e85") if is_blue else Color("#7d1249")
+		var inner_c := Color("#1e62bd") if is_blue else Color("#b81c67")
+		if flash_hi:
+			main_c = main_c.lerp(Color.WHITE, 0.55)
+			hi_c = Color.WHITE
+		elif warn_hi:
+			main_c = main_c.lerp(Color.WHITE, 0.30)
+			hi_c = Color.WHITE
+		# 2px 标志性原版立体底沿阴影（仿佛嵌在背景中的磁带砖凸台）
+		draw_rect(Rect2(dx, dy + h, w, 2), Color("#090712"))
+		draw_rect(Rect2(dx + 1, dy + h, w - 2, 1), deep_c)
+		# 外黑描边 + 主体色块 + 立体受光倒角
+		draw_rect(Rect2(dx, dy, w, h), Color("#090712"))
+		draw_rect(Rect2(dx + 1, dy + 1, w - 2, h - 2), main_c)
+		draw_rect(Rect2(dx + 1, dy + 1, w - 2, 1), hi_c)
+		draw_rect(Rect2(dx + 1, dy + 1, 1, h - 2), hi_c.lerp(main_c, 0.35))
+		draw_rect(Rect2(dx + 1, dy + h - 2, w - 2, 1), deep_c)
+		draw_rect(Rect2(dx + w - 2, dy + 1, 1, h - 2), deep_c)
+		# 内部磁带方块凹槽与节奏指示条
+		if w >= 12 and h >= 10:
+			draw_rect(Rect2(dx + 3, dy + 3, w - 6, h - 6), inner_c)
+			draw_rect(Rect2(dx + 3, dy + 3, w - 6, 1), deep_c)
+			draw_rect(Rect2(dx + 4, dy + h - 4, w - 8, 1), Color(hi_c.r, hi_c.g, hi_c.b, 0.45))
+			# 居中 4 格节拍心跳小灯条（随当前节拍顺次点亮，静音也能直观卡点！）
+			var pip_w := 2
+			var pip_gap := 1
+			var total_pw := 4 * pip_w + 3 * pip_gap
+			if w >= total_pw + 8:
+				var px0 := dx + int((w - total_pw) / 2)
+				var py0 := dy + int(h / 2) - 1
+				for pi in range(4):
+					var lit: bool = (pi <= game.cassette_sub_beat)
+					var pc := Color.WHITE if (lit and (pi == game.cassette_sub_beat)) else (hi_c if lit else Color(deep_c.r, deep_c.g, deep_c.b, 0.8))
+					draw_rect(Rect2(px0 + pi * (pip_w + pip_gap), py0, pip_w, 2), pc)
+		# 四角亮白铆钉
+		for cpt in [[dx + 2, dy + 2], [dx + w - 3, dy + 2], [dx + 2, dy + h - 3], [dx + w - 3, dy + h - 3]]:
+			draw_rect(Rect2(cpt[0], cpt[1], 1, 1), Color.WHITE if flash_hi else hi_c)
+	elif e is GE.Cassette:
+		if e.collected:
+			return
+		var x := roundi(e.x); var y := roundi(e.y)
+		var ghost: bool = game.is_cassette_saved(e.id)
+		var alpha: float = 0.55 if ghost else 1.0
+		var pulse := 0.5 + 0.5 * sin(e.phase * 1.6)
+		var aura_col := Color("#2cb6ff").lerp(Color("#ff4fd8"), pulse)
+		# 霓虹双色呼吸光环
+		draw_rect(Rect2(x - 8, y - 6, 16, 12), Color(aura_col.r, aura_col.g, aura_col.b, 0.22 * alpha))
+		# 14x10 原版风蓝粉磁带外壳
+		draw_rect(Rect2(x - 7, y - 5, 14, 10), Color(0.047, 0.035, 0.078, alpha))
+		draw_rect(Rect2(x - 6, y - 4, 12, 4), Color(0.173, 0.714, 1.0, alpha))   # 天青上壳
+		draw_rect(Rect2(x - 6, y - 4, 12, 1), Color(0.68, 0.94, 1.0, alpha))    # 顶部高光
+		draw_rect(Rect2(x - 6, y, 12, 4), Color(1.0, 0.310, 0.847, alpha))      # 粉紫下壳
+		draw_rect(Rect2(x - 5, y - 3, 10, 2), Color(0.95, 0.97, 1.0, alpha))    # 白色标签贴纸
+		# 磁带中窗与双旋转白色带轮
+		draw_rect(Rect2(x - 4, y - 1, 8, 3), Color(0.08, 0.06, 0.14, alpha))
+		var spin := int(floor(time * 8.0)) % 2
+		draw_rect(Rect2(x - 3, y, 2, 2), Color(1.0, 1.0, 1.0, alpha))
+		draw_rect(Rect2(x + 1, y, 2, 2), Color(1.0, 1.0, 1.0, alpha))
+		draw_rect(Rect2(x - 3 + spin, y, 1, 1), Color(0.173, 0.714, 1.0, alpha))
+		draw_rect(Rect2(x + 1 + (1 - spin), y, 1, 1), Color(1.0, 0.310, 0.847, alpha))
+		# 底部梯形读写口
+		draw_rect(Rect2(x - 4, y + 3, 8, 1), Color(0.16, 0.12, 0.24, alpha))
 	elif e is GE.Strawberry:
 		if e.state == "collected" or (e.state == "fleeing" and e.y < game.get_cam_y() - 24.0):
 			return
